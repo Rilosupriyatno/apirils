@@ -196,6 +196,22 @@ fn app_with_two(dir: &std::path::Path) -> ApirilsApp {
 }
 
 #[test]
+fn ui_url_keeps_focus_when_request_becomes_dirty() {
+    // Found in the real window: the first keystroke into a saved request showed the
+    // "belum disimpan" line, which shifted widget ids and dropped the URL field's focus.
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_with_two(dir.path()));
+    h.run();
+    h.get_by_role_and_label(egui::accesskit::Role::TextInput, "URL").click();
+    h.run();
+    h.get_by_role_and_label(egui::accesskit::Role::TextInput, "URL").type_text("h");
+    h.run();
+    h.get_by_role_and_label(egui::accesskit::Role::TextInput, "URL").type_text("ttp://x");
+    h.run();
+    assert_eq!(h.state().current.url, "http://x", "typing must continue after the request turns dirty");
+}
+
+#[test]
 fn ui_rename_submits_on_enter() {
     let dir = tempfile::tempdir().unwrap();
     let mut a = app_with_two(dir.path());
@@ -365,4 +381,38 @@ fn ui_timeout_is_adjustable_and_persisted() {
     h.state_mut().timeout_secs = 120;
     h.state_mut().persist_state();
     assert_eq!(app(dir.path()).timeout_secs, 120);
+}
+
+#[test]
+fn ui_env_var_fields_are_wide_enough_to_read() {
+    // Found in the real window: env editor key/value fields rendered ~40px wide.
+    let dir = tempfile::tempdir().unwrap();
+    let mut a = app(dir.path());
+    let e = Environment { name: "A".into(), vars: vec![KeyValue::new("base", "http://127.0.0.1:8765")] };
+    store::save_environment(dir.path(), &e).unwrap();
+    a.ws.environments.push(e);
+    a.ws.state.active_env = Some("A".into());
+    a.env_editor = true;
+    a.env_name_buf = "A".into();
+    let mut h = harness(a);
+    h.run();
+    let value = h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Value");
+    assert!(value.rect().width() >= 300.0, "value field is {}px wide", value.rect().width());
+}
+
+#[test]
+fn ui_body_keeps_focus_when_unknown_var_warning_appears() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut a = app_with_two(dir.path());
+    a.current.body = Body::Json(String::new());
+    a.request_tab = request::Tab::Body;
+    let mut h = harness(a);
+    h.run();
+    h.get_by_role_and_label(egui::accesskit::Role::MultilineTextInput, "Body").click();
+    h.run();
+    h.get_by_role_and_label(egui::accesskit::Role::MultilineTextInput, "Body").type_text("{{x}}");
+    h.run();
+    h.get_by_role_and_label(egui::accesskit::Role::MultilineTextInput, "Body").type_text("!");
+    h.run();
+    assert_eq!(h.state().current.body, Body::Json("{{x}}!".into()));
 }

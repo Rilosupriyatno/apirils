@@ -360,12 +360,13 @@ impl ApirilsApp {
         let dirty = self.is_dirty();
         let mut action = None;
         egui::Panel::top("request").resizable(true).default_size(300.0).show(ui, |ui| {
-            if dirty {
-                ui.weak("* belum disimpan (Cmd+S)");
-            }
+            // The unsaved marker lives in a row that is always drawn, so it never shifts the editor.
             ui.horizontal(|ui| {
                 let l = ui.label("Timeout (detik)").id;
                 ui.add(egui::DragValue::new(&mut self.timeout_secs).range(1..=3600)).labelled_by(l);
+                if dirty {
+                    ui.weak("* belum disimpan (Cmd+S)");
+                }
             });
             action = request::show(ui, &mut self.current, &unknown, in_flight, &mut self.request_tab, &mut self.drafts);
         });

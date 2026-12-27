@@ -21,9 +21,18 @@ pub fn kv_table(ui: &mut egui::Ui, id: &str, rows: &mut Vec<KeyValue>) -> bool {
     let mut remove = None;
     egui::Grid::new(id).num_columns(4).striped(true).show(ui, |ui| {
         for (i, kv) in rows.iter_mut().enumerate() {
-            changed |= ui.checkbox(&mut kv.enabled, "").changed();
-            changed |= ui.add(egui::TextEdit::singleline(&mut kv.key).hint_text("key").desired_width(180.0)).changed();
-            changed |= ui.add(egui::TextEdit::singleline(&mut kv.value).hint_text("value").desired_width(320.0)).changed();
+            let r = ui.checkbox(&mut kv.enabled, "");
+            let on = kv.enabled;
+            r.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, on, "Aktif"));
+            changed |= r.changed();
+            // Fixed ids: rows must keep focus when a warning appears above them, and fixed
+            // sizes: a grid cell otherwise only offers last frame's (initially tiny) width.
+            let key = egui::TextEdit::singleline(&mut kv.key).id_salt((id, i, "key")).hint_text("key");
+            let r = ui.add_sized([180.0, 20.0], key);
+            changed |= labelled(r, "Key", &kv.key).changed();
+            let value = egui::TextEdit::singleline(&mut kv.value).id_salt((id, i, "value")).hint_text("value");
+            let r = ui.add_sized([320.0, 20.0], value);
+            changed |= labelled(r, "Value", &kv.value).changed();
             if ui.small_button("x").on_hover_text("Hapus baris").clicked() {
                 remove = Some(i);
             }
@@ -39,6 +48,16 @@ pub fn kv_table(ui: &mut egui::Ui, id: &str, rows: &mut Vec<KeyValue>) -> bool {
         changed = true;
     }
     changed
+}
+
+/// Gives a text field an accessible name (hint text is not one).
+fn labelled(resp: egui::Response, label: &str, value: &str) -> egui::Response {
+    resp.widget_info(|| {
+        let mut info = egui::WidgetInfo::text_edit(true, "", value, "");
+        info.label = Some(label.into());
+        info
+    });
+    resp
 }
 
 fn count(rows: &[KeyValue]) -> String {
@@ -60,7 +79,8 @@ pub fn show(
     }
     let mut action = None;
     ui.horizontal(|ui| {
-        ui.add(egui::TextEdit::singleline(&mut req.name).hint_text("Nama request").desired_width(f32::INFINITY));
+        let r = ui.add(egui::TextEdit::singleline(&mut req.name).id_salt("req_name").hint_text("Nama request").desired_width(f32::INFINITY));
+        labelled(r, "Nama request", &req.name);
     });
     ui.horizontal(|ui| {
         egui::ComboBox::from_id_salt("method")
@@ -75,9 +95,10 @@ pub fn show(
             .widget_info(|| egui::WidgetInfo::labeled(egui::Role::ComboBox, true, "Method"));
         let button_w = 80.0;
         let url = egui::TextEdit::singleline(&mut req.url)
+            .id_salt("req_url")
             .hint_text("https://api.example.com/users  atau  {{base}}/users")
             .desired_width(ui.available_width() - button_w - ui.spacing().item_spacing.x);
-        let url_resp = ui.add(url);
+        let url_resp = labelled(ui.add(url), "URL", &req.url);
         if url_resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) && !in_flight {
             action = Some(Action::Send);
         }
@@ -212,7 +233,7 @@ fn body_editor(ui: &mut egui::Ui, body: &mut Body, drafts: &mut Drafts) {
                     ui.colored_label(Color32::from_rgb(220, 60, 60), e);
                 }
             });
-            if ui.add(egui::TextEdit::multiline(text).code_editor().desired_rows(14).desired_width(f32::INFINITY)).labelled_by(body_label).changed() {
+            if ui.add(egui::TextEdit::multiline(text).id_salt("body_text").code_editor().desired_rows(14).desired_width(f32::INFINITY)).labelled_by(body_label).changed() {
                 drafts.json_error = None;
             }
         }
@@ -222,9 +243,9 @@ fn body_editor(ui: &mut egui::Ui, body: &mut Body, drafts: &mut Drafts) {
         Body::Raw { content_type, text } => {
             ui.horizontal(|ui| {
                 ui.label("Content-Type:");
-                ui.text_edit_singleline(content_type);
+                ui.add(egui::TextEdit::singleline(content_type).id_salt("raw_ctype"));
             });
-            ui.add(egui::TextEdit::multiline(text).code_editor().desired_rows(14).desired_width(f32::INFINITY)).labelled_by(body_label);
+            ui.add(egui::TextEdit::multiline(text).id_salt("body_text").code_editor().desired_rows(14).desired_width(f32::INFINITY)).labelled_by(body_label);
         }
     }
 }
@@ -245,16 +266,16 @@ fn auth_editor(ui: &mut egui::Ui, auth: &mut Auth, drafts: &mut Drafts) {
         Auth::Bearer(token) => {
             ui.horizontal(|ui| {
                 ui.label("Token:");
-                ui.add(egui::TextEdit::singleline(token).hint_text("{{token}}").desired_width(f32::INFINITY));
+                ui.add(egui::TextEdit::singleline(token).id_salt("bearer").hint_text("{{token}}").desired_width(f32::INFINITY));
             });
         }
         Auth::Basic { user, pass } => {
             egui::Grid::new("basic").show(ui, |ui| {
                 ui.label("Username:");
-                ui.text_edit_singleline(user);
+                ui.add(egui::TextEdit::singleline(user).id_salt("basic_user"));
                 ui.end_row();
                 ui.label("Password:");
-                ui.add(egui::TextEdit::singleline(pass).password(true));
+                ui.add(egui::TextEdit::singleline(pass).id_salt("basic_pass").password(true));
                 ui.end_row();
             });
         }
