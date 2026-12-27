@@ -2,6 +2,7 @@
 mod http;
 mod interpolate;
 mod model;
+mod postman;
 mod store;
 
 struct Shell;
