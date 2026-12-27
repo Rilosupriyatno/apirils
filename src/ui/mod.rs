@@ -1,5 +1,6 @@
 mod request;
 mod response;
+mod sidebar;
 
 use crate::http::{self, SendResult};
 use crate::interpolate::unknown_vars;
@@ -11,16 +12,30 @@ use std::collections::HashMap;
 use std::sync::mpsc;
 use std::time::Duration;
 
+/// Destructive actions that wait for a yes/no.
+pub enum Confirm {
+    DeleteNode(usize, NodePath),
+    DeleteEnv(String),
+}
+
 pub struct ApirilsApp {
     pub ws: Workspace,
+    /// The request in the editor. Its saved location is found by id (`location`), so tree edits never leave a stale path.
     pub current: Request,
-    /// Where `current` lives: (collection index, path of child indices). `None` = unsaved.
-    pub current_loc: Option<(usize, Vec<usize>)>,
     pub response: Option<Result<ResponseView, String>>,
     pub status_msg: Option<String>,
     pub timeout_secs: u64,
     request_tab: request::Tab,
     response_view: response::ViewState,
+    sidebar_tab: sidebar::Tab,
+    rename: Option<sidebar::Rename>,
+    env_editor: bool,
+    env_name_buf: String,
+    confirm: Option<Confirm>,
+    /// Cmd+S on an unsaved request: pick the collection to put it in.
+    save_picker: bool,
+    /// A request waiting to be opened while the user decides about unsaved edits.
+    pending_open: Option<Request>,
     ticket: u64,
     in_flight: Option<Request>,
     tx: mpsc::Sender<SendResult>,
@@ -73,20 +88,43 @@ impl ApirilsApp {
     pub fn new(ws: Workspace) -> Self {
         let (tx, rx) = mpsc::channel();
         let status_msg = (!ws.warnings.is_empty()).then(|| ws.warnings.join("\n"));
-        ApirilsApp {
+        let mut app = ApirilsApp {
             ws,
             current: Request::default(),
-            current_loc: None,
             response: None,
             status_msg,
             timeout_secs: http::DEFAULT_TIMEOUT_SECS,
             request_tab: request::Tab::default(),
             response_view: response::ViewState::default(),
+            sidebar_tab: sidebar::Tab::default(),
+            rename: None,
+            env_editor: false,
+            env_name_buf: String::new(),
+            confirm: None,
+            save_picker: false,
+            pending_open: None,
             ticket: 0,
             in_flight: None,
             tx,
             rx,
+        };
+        // Restore the last session; drop references to things that no longer exist.
+        if let Some(id) = app.ws.state.open_request.clone() {
+            match app.find(&id) {
+                Some((ci, path)) => {
+                    if let Some(Node::Request(r)) = app.ws.collections[ci].node(&path) {
+                        app.current = r.clone();
+                    }
+                }
+                None => app.ws.state.open_request = None,
+            }
         }
+        if let Some(env) = &app.ws.state.active_env
+            && !app.ws.environments.iter().any(|e| &e.name == env)
+        {
+            app.ws.state.active_env = None;
+        }
+        app
     }
 
     pub fn active_vars(&self) -> HashMap<String, String> {
@@ -97,6 +135,142 @@ impl ApirilsApp {
             .and_then(|name| self.ws.environments.iter().find(|e| &e.name == name))
             .map(Environment::map)
             .unwrap_or_default()
+    }
+
+    fn find(&self, id: &str) -> Option<(usize, NodePath)> {
+        self.ws.collections.iter().enumerate().find_map(|(ci, c)| c.find_request(id).map(|p| (ci, p)))
+    }
+
+    /// Where the editor's request is saved, if it is.
+    pub fn location(&self) -> Option<(usize, NodePath)> {
+        self.find(&self.current.id)
+    }
+
+    /// True if the editor holds edits that are not on disk.
+    pub fn is_dirty(&self) -> bool {
+        match self.location() {
+            Some((ci, path)) => !matches!(self.ws.collections[ci].node(&path), Some(Node::Request(r)) if *r == self.current),
+            None => self.current != Request { id: self.current.id.clone(), ..Request::default() },
+        }
+    }
+
+    /// Shows a failed disk write in the status bar. Returns true on success.
+    pub fn report(&mut self, result: std::io::Result<()>, what: &str) -> bool {
+        match result {
+            Ok(()) => true,
+            Err(e) => {
+                self.status_msg = Some(format!("Gagal {what}: {e}"));
+                false
+            }
+        }
+    }
+
+    pub fn persist_state(&mut self) {
+        self.ws.state.open_request = self.location().map(|_| self.current.id.clone());
+        let r = store::save_state(&self.ws.root, &self.ws.state);
+        self.report(r, "menyimpan state");
+    }
+
+    pub fn save_collection(&mut self, ci: usize) {
+        let r = store::save_collection(&self.ws.root, &self.ws.collections[ci]);
+        self.report(r, "menyimpan koleksi");
+    }
+
+    pub fn new_collection(&mut self, wanted: &str) -> usize {
+        let names: Vec<&str> = self.ws.collections.iter().map(|c| c.name.as_str()).collect();
+        let name = store::unique_name(&names, wanted);
+        self.ws.collections.push(Collection { name, items: Vec::new() });
+        let ci = self.ws.collections.len() - 1;
+        self.save_collection(ci);
+        ci
+    }
+
+    /// Opens `req` in the editor, asking first if the current one has unsaved edits.
+    pub fn request_open(&mut self, req: Request) {
+        if req.id == self.current.id {
+            return;
+        }
+        if self.is_dirty() {
+            self.pending_open = Some(req);
+        } else {
+            self.open_now(req);
+        }
+    }
+
+    fn open_now(&mut self, req: Request) {
+        self.current = req;
+        self.response = None;
+        self.persist_state();
+    }
+
+    /// Cmd+S: overwrite the saved copy, or ask which collection gets a new one.
+    pub fn save_current(&mut self) {
+        match self.location() {
+            Some((ci, path)) => {
+                if let Some(node) = self.ws.collections[ci].node_mut(&path) {
+                    *node = Node::Request(self.current.clone());
+                }
+                self.save_collection(ci);
+            }
+            None => self.save_picker = true,
+        }
+    }
+
+    fn save_into(&mut self, ci: usize) {
+        self.ws.collections[ci].insert(&[], Node::Request(self.current.clone()));
+        self.save_collection(ci);
+        self.persist_state();
+    }
+
+    pub fn rename_node(&mut self, ci: usize, path: &[usize], name: String) {
+        if path.is_empty() {
+            let old = self.ws.collections[ci].name.clone();
+            let names: Vec<&str> = self.ws.collections.iter().filter(|c| c.name != old).map(|c| c.name.as_str()).collect();
+            self.ws.collections[ci].name = store::unique_name(&names, &name);
+            let new = self.ws.collections[ci].name.clone();
+            // Write the new file before removing the old one, so a failure never loses the collection.
+            let saved = store::save_collection(&self.ws.root, &self.ws.collections[ci]);
+            if self.report(saved, "menyimpan koleksi") && !store::same_file(&old, &new) {
+                let r = store::delete_collection(&self.ws.root, &old);
+                self.report(r, "menghapus file lama");
+            }
+            return;
+        }
+        match self.ws.collections[ci].node_mut(path) {
+            Some(Node::Folder { name: n, .. }) => *n = name,
+            Some(Node::Request(r)) => {
+                if r.id == self.current.id {
+                    self.current.name = name.clone();
+                }
+                r.name = name;
+            }
+            None => return,
+        }
+        self.save_collection(ci);
+    }
+
+    fn delete_node(&mut self, ci: usize, path: &[usize]) {
+        if path.is_empty() {
+            let c = self.ws.collections.remove(ci);
+            let r = store::delete_collection(&self.ws.root, &c.name);
+            self.report(r, "menghapus koleksi");
+        } else {
+            self.ws.collections[ci].remove(path);
+            self.save_collection(ci);
+        }
+        // A deleted open request stays in the editor as unsaved, so nothing typed is lost.
+        self.persist_state();
+    }
+
+    fn delete_env(&mut self, name: &str) {
+        self.ws.environments.retain(|e| e.name != name);
+        let r = store::delete_environment(&self.ws.root, name);
+        self.report(r, "menghapus environment");
+        if self.ws.state.active_env.as_deref() == Some(name) {
+            self.ws.state.active_env = None;
+            self.env_editor = false;
+        }
+        self.persist_state();
     }
 
     fn send(&mut self, ctx: &egui::Context) {
@@ -130,9 +304,8 @@ impl ApirilsApp {
                 Err(_) => (None, 0),
             };
             store::push_history(&mut self.ws.history, HistoryEntry { at_unix: now_unix(), request: sent, status, elapsed_ms });
-            if let Err(e) = store::save_history(&self.ws.root, &self.ws.history) {
-                self.status_msg = Some(format!("Gagal menyimpan riwayat: {e}"));
-            }
+            let r = store::save_history(&self.ws.root, &self.ws.history);
+            self.report(r, "menyimpan riwayat");
             self.response = Some(result.map(ResponseView::new));
         }
     }
@@ -140,20 +313,37 @@ impl ApirilsApp {
     fn main_area(&mut self, ui: &mut egui::Ui) {
         let unknown = request_unknown_vars(&self.current, &self.active_vars());
         let in_flight = self.in_flight.is_some();
+        let dirty = self.is_dirty();
         let mut action = None;
         egui::Panel::top("request").resizable(true).default_size(300.0).show(ui, |ui| {
+            if dirty {
+                ui.weak("● belum disimpan (⌘S)");
+            }
             action = request::show(ui, &mut self.current, &unknown, in_flight, &mut self.request_tab);
         });
         egui::CentralPanel::default().show(ui, |ui| {
             response::show(ui, &self.response, in_flight, &mut self.response_view);
         });
-        let send_shortcut = ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::Enter));
+        let modal_open = self.modal_open();
+        let (send_key, save_key) = ui.input_mut(|i| {
+            (
+                i.consume_key(egui::Modifiers::COMMAND, egui::Key::Enter),
+                i.consume_key(egui::Modifiers::COMMAND, egui::Key::S),
+            )
+        });
         match action {
             Some(request::Action::Send) => self.send(ui.ctx()),
             Some(request::Action::Cancel) => self.cancel(),
-            None if send_shortcut && !in_flight => self.send(ui.ctx()),
+            None if send_key && !in_flight && !modal_open => self.send(ui.ctx()),
             None => {}
         }
+        if save_key && !modal_open {
+            self.save_current();
+        }
+    }
+
+    fn modal_open(&self) -> bool {
+        self.confirm.is_some() || self.save_picker || self.pending_open.is_some() || self.rename.is_some()
     }
 
     fn status_bar(&mut self, ui: &mut egui::Ui) {
@@ -161,7 +351,7 @@ impl ApirilsApp {
             return;
         }
         egui::Panel::bottom("status").show(ui, |ui| {
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 if ui.small_button("✕").clicked() {
                     self.status_msg = None;
                 }
@@ -171,13 +361,120 @@ impl ApirilsApp {
             });
         });
     }
+
+    fn dialogs(&mut self, ctx: &egui::Context) {
+        if self.save_picker {
+            let mut pick = None;
+            let mut new = false;
+            let mut cancel = false;
+            egui::Modal::new(egui::Id::unique("save_picker")).show(ctx, |ui| {
+                ui.heading("Simpan ke koleksi");
+                for (ci, c) in self.ws.collections.iter().enumerate() {
+                    if ui.button(&c.name).clicked() {
+                        pick = Some(ci);
+                    }
+                }
+                ui.separator();
+                new = ui.button("+ Koleksi baru").clicked();
+                cancel = ui.button("Batal").clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape));
+            });
+            if new {
+                pick = Some(self.new_collection("Koleksi saya"));
+            }
+            if let Some(ci) = pick {
+                self.save_into(ci);
+            }
+            if pick.is_some() || cancel {
+                self.save_picker = false;
+            }
+        }
+
+        if self.pending_open.is_some() {
+            let mut choice = None;
+            egui::Modal::new(egui::Id::unique("unsaved")).show(ctx, |ui| {
+                ui.heading("Perubahan belum disimpan");
+                ui.label(format!("\"{}\" punya perubahan yang belum disimpan.", self.current.name));
+                ui.horizontal(|ui| {
+                    if ui.button("Simpan").clicked() {
+                        choice = Some(0);
+                    }
+                    if ui.button("Buang").clicked() {
+                        choice = Some(1);
+                    }
+                    if ui.button("Batal").clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                        choice = Some(2);
+                    }
+                });
+            });
+            match choice {
+                Some(0) if self.location().is_none() => {
+                    // Unsaved request: let the picker place it; the pending open waits for the next click.
+                    self.pending_open = None;
+                    self.save_picker = true;
+                }
+                Some(0) => {
+                    self.save_current();
+                    let req = self.pending_open.take().unwrap();
+                    self.open_now(req);
+                }
+                Some(1) => {
+                    let req = self.pending_open.take().unwrap();
+                    self.open_now(req);
+                }
+                Some(_) => self.pending_open = None,
+                None => {}
+            }
+        }
+
+        if let Some(confirm) = &self.confirm {
+            let what = match confirm {
+                Confirm::DeleteNode(ci, path) if path.is_empty() => format!("koleksi \"{}\"", self.ws.collections[*ci].name),
+                Confirm::DeleteNode(ci, path) => match self.ws.collections[*ci].node(path) {
+                    Some(Node::Folder { name, .. }) => format!("folder \"{name}\" beserta isinya"),
+                    Some(Node::Request(r)) => format!("request \"{}\"", r.name),
+                    None => String::new(),
+                },
+                Confirm::DeleteEnv(name) => format!("environment \"{name}\""),
+            };
+            let mut choice = None;
+            egui::Modal::new(egui::Id::unique("confirm")).show(ctx, |ui| {
+                ui.heading("Hapus?");
+                ui.label(format!("Hapus {what}? Tidak bisa dibatalkan."));
+                ui.horizontal(|ui| {
+                    if ui.button("Hapus").clicked() {
+                        choice = Some(true);
+                    }
+                    if ui.button("Batal").clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                        choice = Some(false);
+                    }
+                });
+            });
+            match (choice, self.confirm.take()) {
+                (Some(true), Some(Confirm::DeleteNode(ci, path))) => self.delete_node(ci, &path),
+                (Some(true), Some(Confirm::DeleteEnv(name))) => self.delete_env(&name),
+                (Some(false), _) => {}
+                (None, c) => self.confirm = c,
+                _ => {}
+            }
+        }
+    }
 }
 
 impl eframe::App for ApirilsApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.poll_results();
         self.status_bar(ui);
+        egui::Panel::left("sidebar").resizable(true).default_size(280.0).show(ui, |ui| {
+            sidebar::show(ui, self);
+        });
         self.main_area(ui);
+        let ctx = ui.ctx().clone();
+        sidebar::windows(&ctx, self);
+        self.dialogs(&ctx);
+    }
+
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        self.persist_state();
     }
 }
 
@@ -193,5 +490,77 @@ mod tests {
         r.body = Body::Json("{\"k\":\"{{a}}\"}".into());
         let vars: HashMap<String, String> = [("base".to_string(), "h".to_string())].into();
         assert_eq!(request_unknown_vars(&r, &vars), vec!["a", "token"]);
+    }
+
+    fn app() -> (tempfile::TempDir, ApirilsApp) {
+        let dir = tempfile::tempdir().unwrap();
+        let app = ApirilsApp::new(store::load(dir.path()));
+        (dir, app)
+    }
+
+    #[test]
+    fn save_new_then_edit_then_resave() {
+        let (dir, mut app) = app();
+        assert!(!app.is_dirty());
+        app.current.url = "http://x".into();
+        assert!(app.is_dirty());
+        app.save_current();
+        assert!(app.save_picker, "unsaved request asks for a collection");
+        let ci = app.new_collection("C");
+        app.save_into(ci);
+        assert!(!app.is_dirty());
+        app.current.url = "http://y".into();
+        assert!(app.is_dirty());
+        app.save_current();
+        assert!(!app.is_dirty());
+        let reloaded = store::load(dir.path());
+        let Node::Request(r) = &reloaded.collections[0].items[0] else { panic!() };
+        assert_eq!(r.url, "http://y");
+        assert_eq!(reloaded.state.open_request.as_deref(), Some(r.id.as_str()));
+    }
+
+    #[test]
+    fn switching_with_unsaved_edits_waits() {
+        let (_dir, mut app) = app();
+        app.current.url = "http://typed".into();
+        app.request_open(Request::default());
+        assert!(app.pending_open.is_some());
+        assert_eq!(app.current.url, "http://typed");
+    }
+
+    #[test]
+    fn restores_open_request_and_env() {
+        let (dir, mut app) = app();
+        let ci = app.new_collection("C");
+        app.current.url = "http://keep".into();
+        app.save_into(ci);
+        app.ws.environments.push(Environment { name: "dev".into(), vars: vec![] });
+        app.ws.state.active_env = Some("dev".into());
+        store::save_environment(dir.path(), &app.ws.environments[0]).unwrap();
+        app.persist_state();
+        let again = ApirilsApp::new(store::load(dir.path()));
+        assert_eq!(again.current.url, "http://keep");
+        assert_eq!(again.ws.state.active_env.as_deref(), Some("dev"));
+    }
+
+    #[test]
+    fn rename_collection_case_only_keeps_file() {
+        let (dir, mut app) = app();
+        let ci = app.new_collection("Dev");
+        app.rename_node(ci, &[], "dev".into());
+        let reloaded = store::load(dir.path());
+        assert_eq!(reloaded.collections.len(), 1);
+        assert_eq!(reloaded.collections[0].name, "dev");
+    }
+
+    #[test]
+    fn deleting_open_request_keeps_editor_contents() {
+        let (_dir, mut app) = app();
+        let ci = app.new_collection("C");
+        app.current.url = "http://x".into();
+        app.save_into(ci);
+        app.delete_node(ci, &[0]);
+        assert_eq!(app.current.url, "http://x");
+        assert!(app.location().is_none());
     }
 }

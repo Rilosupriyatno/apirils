@@ -121,6 +121,20 @@ fn remove_if_exists(path: PathBuf) -> io::Result<()> {
     }
 }
 
+/// True if both names map to the same file (macOS file names ignore case).
+pub fn same_file(a: &str, b: &str) -> bool {
+    file_name(a).to_lowercase() == file_name(b).to_lowercase()
+}
+
+/// `wanted`, or `wanted (N)` if its file name would collide with one of `existing`.
+pub fn unique_name(existing: &[&str], wanted: &str) -> String {
+    let taken = |n: &str| existing.iter().any(|e| same_file(e, n));
+    if !taken(wanted) {
+        return wanted.to_string();
+    }
+    (2..).map(|i| format!("{wanted} ({i})")).find(|n| !taken(n)).unwrap()
+}
+
 pub fn delete_collection(root: &Path, name: &str) -> io::Result<()> {
     remove_if_exists(root.join("collections").join(file_name(name)))
 }
@@ -181,6 +195,23 @@ mod tests {
         assert_eq!(ws.warnings.len(), 1);
         assert!(ws.collections.is_empty());
         assert_eq!(std::fs::read_to_string(&bad).unwrap(), "{not json");
+    }
+
+    #[test]
+    fn unique_name_avoids_file_collisions() {
+        let existing = ["Demo", "a/b"];
+        assert_eq!(unique_name(&existing, "New"), "New");
+        assert_eq!(unique_name(&existing, "Demo"), "Demo (2)");
+        assert_eq!(unique_name(&existing, "a_b"), "a_b (2)");
+        assert_eq!(unique_name(&["X", "X (2)"], "X"), "X (3)");
+        assert_eq!(unique_name(&existing, "demo"), "demo (2)");
+    }
+
+    #[test]
+    fn same_file_is_case_insensitive() {
+        assert!(same_file("Dev", "dev"));
+        assert!(same_file("a/b", "a_b"));
+        assert!(!same_file("Dev", "Prod"));
     }
 
     #[test]

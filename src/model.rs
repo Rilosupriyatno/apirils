@@ -147,9 +147,112 @@ pub struct AppState {
     pub open_request: Option<String>,
 }
 
+/// Index path into a collection tree, e.g. `[1, 0]` = first child of the second top-level item.
+pub type NodePath = Vec<usize>;
+
+impl Collection {
+    pub fn node(&self, path: &[usize]) -> Option<&Node> {
+        let (first, rest) = path.split_first()?;
+        let mut cur = self.items.get(*first)?;
+        for &i in rest {
+            match cur {
+                Node::Folder { children, .. } => cur = children.get(i)?,
+                Node::Request(_) => return None,
+            }
+        }
+        Some(cur)
+    }
+
+    pub fn node_mut(&mut self, path: &[usize]) -> Option<&mut Node> {
+        let (first, rest) = path.split_first()?;
+        let mut cur = self.items.get_mut(*first)?;
+        for &i in rest {
+            match cur {
+                Node::Folder { children, .. } => cur = children.get_mut(i)?,
+                Node::Request(_) => return None,
+            }
+        }
+        Some(cur)
+    }
+
+    /// Children list at `folder` (`[]` = top level); `None` if the path is not a folder.
+    fn children_mut(&mut self, folder: &[usize]) -> Option<&mut Vec<Node>> {
+        if folder.is_empty() {
+            return Some(&mut self.items);
+        }
+        match self.node_mut(folder)? {
+            Node::Folder { children, .. } => Some(children),
+            Node::Request(_) => None,
+        }
+    }
+
+    pub fn find_request(&self, id: &str) -> Option<NodePath> {
+        fn walk(nodes: &[Node], id: &str, path: &mut Vec<usize>) -> bool {
+            for (i, n) in nodes.iter().enumerate() {
+                path.push(i);
+                match n {
+                    Node::Request(r) if r.id == id => return true,
+                    Node::Folder { children, .. } if walk(children, id, path) => return true,
+                    _ => {}
+                }
+                path.pop();
+            }
+            false
+        }
+        let mut path = Vec::new();
+        walk(&self.items, id, &mut path).then_some(path)
+    }
+
+    /// Appends `node` to the folder at `folder` (`[]` = top level) and returns its path.
+    pub fn insert(&mut self, folder: &[usize], node: Node) -> Option<NodePath> {
+        let children = self.children_mut(folder)?;
+        children.push(node);
+        let mut path = folder.to_vec();
+        path.push(children.len() - 1);
+        Some(path)
+    }
+
+    pub fn remove(&mut self, path: &[usize]) -> Option<Node> {
+        let (last, parent) = path.split_last()?;
+        let children = self.children_mut(parent)?;
+        (*last < children.len()).then(|| children.remove(*last))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn tree() -> Collection {
+        let r = |id: &str| Node::Request(Request { id: id.into(), ..Request::default() });
+        Collection {
+            name: "C".into(),
+            items: vec![r("a"), Node::Folder { name: "F".into(), children: vec![r("b"), r("c")] }],
+        }
+    }
+
+    #[test]
+    fn find_and_get_request() {
+        let c = tree();
+        assert_eq!(c.find_request("c"), Some(vec![1, 1]));
+        assert_eq!(c.find_request("zz"), None);
+        assert!(matches!(c.node(&[1, 0]), Some(Node::Request(r)) if r.id == "b"));
+        assert!(c.node(&[5]).is_none());
+        assert!(c.node(&[0, 0]).is_none());
+    }
+
+    #[test]
+    fn insert_and_remove() {
+        let mut c = tree();
+        let p = c.insert(&[1], Node::Request(Request { id: "d".into(), ..Request::default() })).unwrap();
+        assert_eq!(p, vec![1, 2]);
+        let p = c.insert(&[], Node::Folder { name: "G".into(), children: vec![] }).unwrap();
+        assert_eq!(p, vec![2]);
+        assert!(c.insert(&[0], Node::Folder { name: "x".into(), children: vec![] }).is_none());
+        assert!(matches!(c.remove(&[1, 0]), Some(Node::Request(r)) if r.id == "b"));
+        assert_eq!(c.find_request("c"), Some(vec![1, 0]));
+        assert!(c.remove(&[9]).is_none());
+    }
 
     #[test]
     fn collection_roundtrip() {
