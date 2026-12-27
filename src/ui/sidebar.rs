@@ -64,8 +64,7 @@ fn env_picker(ui: &mut egui::Ui, app: &mut ApirilsApp) {
             app.env_name_buf = app.ws.state.active_env.clone().unwrap_or_default();
         }
         if ui.button("+").on_hover_text("Environment baru").clicked() {
-            let names: Vec<&str> = app.ws.environments.iter().map(|e| e.name.as_str()).collect();
-            let name = store::unique_name(&names, "Env baru");
+            let name = app.ws.environment_name("Env baru", None);
             let env = Environment { name: name.clone(), vars: vec![KeyValue::new("base", "")] };
             app.report(store::save_environment(&app.ws.root, &env), "menyimpan environment");
             app.ws.environments.push(env);
@@ -231,14 +230,12 @@ fn import_postman(app: &mut ApirilsApp) {
         Ok(x) => x,
         Err(e) => return app.status_msg = Some(format!("Import gagal: {e}")),
     };
-    let names: Vec<&str> = app.ws.collections.iter().map(|c| c.name.as_str()).collect();
-    coll.name = store::unique_name(&names, &coll.name);
+    coll.name = app.ws.collection_name(&coll.name, None);
     let mut msg = format!("Koleksi \"{}\" diimport.", coll.name);
     app.report(store::save_collection(&app.ws.root, &coll), "menyimpan koleksi");
     app.ws.collections.push(coll);
     if let Some(mut env) = env {
-        let names: Vec<&str> = app.ws.environments.iter().map(|e| e.name.as_str()).collect();
-        env.name = store::unique_name(&names, &env.name);
+        env.name = app.ws.environment_name(&env.name, None);
         msg.push_str(&format!(" Environment \"{}\" dibuat.", env.name));
         app.report(store::save_environment(&app.ws.root, &env), "menyimpan environment");
         app.ws.environments.push(env);
@@ -324,8 +321,7 @@ fn env_window(ctx: &egui::Context, app: &mut ApirilsApp) {
     }
     if let Some(name) = rename_to {
         let old = app.ws.environments[idx].name.clone();
-        let names: Vec<&str> = app.ws.environments.iter().filter(|e| e.name != old).map(|e| e.name.as_str()).collect();
-        let name = store::unique_name(&names, &name);
+        let name = app.ws.environment_name(&name, Some(&old));
         app.ws.environments[idx].name = name.clone();
         // Write the new file before removing the old one, so a failure never loses the variables.
         if app.report(store::save_environment(&app.ws.root, &app.ws.environments[idx]), "menyimpan environment")

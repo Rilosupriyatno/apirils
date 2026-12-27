@@ -186,8 +186,7 @@ impl ApirilsApp {
     }
 
     pub fn new_collection(&mut self, wanted: &str) -> usize {
-        let names: Vec<&str> = self.ws.collections.iter().map(|c| c.name.as_str()).collect();
-        let name = store::unique_name(&names, wanted);
+        let name = self.ws.collection_name(wanted, None);
         self.ws.collections.push(Collection { name, items: Vec::new() });
         let ci = self.ws.collections.len() - 1;
         self.save_collection(ci);
@@ -234,8 +233,7 @@ impl ApirilsApp {
     pub fn rename_node(&mut self, ci: usize, path: &[usize], name: String) {
         if path.is_empty() {
             let old = self.ws.collections[ci].name.clone();
-            let names: Vec<&str> = self.ws.collections.iter().filter(|c| c.name != old).map(|c| c.name.as_str()).collect();
-            self.ws.collections[ci].name = store::unique_name(&names, &name);
+            self.ws.collections[ci].name = self.ws.collection_name(&name, Some(&old));
             let new = self.ws.collections[ci].name.clone();
             // Write the new file before removing the old one, so a failure never loses the collection.
             let saved = store::save_collection(&self.ws.root, &self.ws.collections[ci]);

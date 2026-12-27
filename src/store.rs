@@ -12,6 +12,29 @@ pub struct Workspace {
     pub history: Vec<HistoryEntry>,
     pub state: AppState,
     pub warnings: Vec<String>,
+    /// File stems in collections/ and environments/ that failed to load. Their names stay
+    /// reserved so a later save can never overwrite them.
+    pub skipped_collections: Vec<String>,
+    pub skipped_environments: Vec<String>,
+}
+
+impl Workspace {
+    /// A collection name for `wanted` whose file collides with no other collection on disk.
+    /// `except` is the collection being renamed (its own file is free to reuse).
+    pub fn collection_name(&self, wanted: &str, except: Option<&str>) -> String {
+        let names = self.collections.iter().map(|c| c.name.as_str());
+        free_name(names, &self.skipped_collections, wanted, except)
+    }
+
+    pub fn environment_name(&self, wanted: &str, except: Option<&str>) -> String {
+        let names = self.environments.iter().map(|e| e.name.as_str());
+        free_name(names, &self.skipped_environments, wanted, except)
+    }
+}
+
+fn free_name<'a>(loaded: impl Iterator<Item = &'a str>, skipped: &'a [String], wanted: &str, except: Option<&str>) -> String {
+    let taken: Vec<&str> = loaded.filter(|n| Some(*n) != except).chain(skipped.iter().map(String::as_str)).collect();
+    unique_name(&taken, wanted)
 }
 
 pub fn default_root() -> PathBuf {
@@ -45,7 +68,14 @@ fn read_json<T: DeserializeOwned>(path: &Path) -> Result<T, String> {
     serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))
 }
 
-fn load_dir<T: DeserializeOwned>(dir: &Path, warnings: &mut Vec<String>) -> Vec<T> {
+/// Loads every `*.json` in `dir`. Each item's name is made to match its own file, so saving
+/// writes back to the file it came from (a copied `Demo.json` → `Other.json` loads as "Other").
+/// Returns the loaded items and the stems of files that failed to parse.
+fn load_dir<T: DeserializeOwned>(
+    dir: &Path,
+    name: fn(&mut T) -> &mut String,
+    warnings: &mut Vec<String>,
+) -> (Vec<T>, Vec<String>) {
     let mut paths: Vec<PathBuf> = match std::fs::read_dir(dir) {
         Ok(rd) => rd
             .filter_map(|e| e.ok().map(|e| e.path()))
@@ -53,14 +83,28 @@ fn load_dir<T: DeserializeOwned>(dir: &Path, warnings: &mut Vec<String>) -> Vec<
             .collect(),
         Err(e) => {
             warnings.push(format!("{}: {e}", dir.display()));
-            return Vec::new();
+            return (Vec::new(), Vec::new());
         }
     };
     paths.sort();
-    paths
-        .iter()
-        .filter_map(|p| read_json(p).map_err(|e| warnings.push(format!("Dilewati, file rusak: {e}"))).ok())
-        .collect()
+    let (mut items, mut skipped) = (Vec::new(), Vec::new());
+    for p in &paths {
+        let stem = p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+        match read_json::<T>(p) {
+            Ok(mut item) => {
+                let n = name(&mut item);
+                if !same_file(n, &stem) {
+                    *n = stem;
+                }
+                items.push(item);
+            }
+            Err(e) => {
+                warnings.push(format!("Dilewati, file rusak: {e}"));
+                skipped.push(stem);
+            }
+        }
+    }
+    (items, skipped)
 }
 
 /// Loads a single optional file. A corrupt file is moved aside to `<file>.corrupt`
@@ -91,11 +135,22 @@ pub fn load(root: &Path) -> Workspace {
             warnings.push(format!("{}: {e}", root.join(sub).display()));
         }
     }
-    let collections = load_dir(&root.join("collections"), &mut warnings);
-    let environments = load_dir(&root.join("environments"), &mut warnings);
+    let (collections, skipped_collections) =
+        load_dir(&root.join("collections"), |c: &mut Collection| &mut c.name, &mut warnings);
+    let (environments, skipped_environments) =
+        load_dir(&root.join("environments"), |e: &mut Environment| &mut e.name, &mut warnings);
     let history = load_single(&root.join("history.json"), &mut warnings);
     let state = load_single(&root.join("state.json"), &mut warnings);
-    Workspace { root: root.to_path_buf(), collections, environments, history, state, warnings }
+    Workspace {
+        root: root.to_path_buf(),
+        collections,
+        environments,
+        history,
+        state,
+        warnings,
+        skipped_collections,
+        skipped_environments,
+    }
 }
 
 pub fn save_collection(root: &Path, c: &Collection) -> io::Result<()> {
@@ -195,6 +250,40 @@ mod tests {
         assert_eq!(ws.warnings.len(), 1);
         assert!(ws.collections.is_empty());
         assert_eq!(std::fs::read_to_string(&bad).unwrap(), "{not json");
+    }
+
+    #[test]
+    fn new_name_never_takes_a_skipped_corrupt_file() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("collections")).unwrap();
+        std::fs::write(dir.path().join("collections/Koleksi saya.json"), "{broken").unwrap();
+        let ws = load(dir.path());
+        assert_eq!(ws.collection_name("Koleksi saya", None), "Koleksi saya (2)");
+        assert_eq!(ws.collection_name("koleksi SAYA", None), "koleksi SAYA (2)");
+    }
+
+    #[test]
+    fn copied_file_gets_its_own_name_and_file() {
+        let dir = tempfile::tempdir().unwrap();
+        save_collection(dir.path(), &Collection { name: "Demo".into(), items: vec![] }).unwrap();
+        std::fs::copy(dir.path().join("collections/Demo.json"), dir.path().join("collections/Other.json")).unwrap();
+        let ws = load(dir.path());
+        let mut names: Vec<_> = ws.collections.iter().map(|c| c.name.clone()).collect();
+        names.sort();
+        assert_eq!(names, vec!["Demo", "Other"]);
+        for c in &ws.collections {
+            save_collection(dir.path(), c).unwrap();
+        }
+        assert_eq!(load(dir.path()).collections.len(), 2, "no file was overwritten");
+    }
+
+    #[test]
+    fn renaming_keeps_own_name_available() {
+        let dir = tempfile::tempdir().unwrap();
+        save_environment(dir.path(), &Environment { name: "Dev".into(), vars: vec![] }).unwrap();
+        let ws = load(dir.path());
+        assert_eq!(ws.environment_name("dev", Some("Dev")), "dev");
+        assert_eq!(ws.environment_name("Dev", None), "Dev (2)");
     }
 
     #[test]

@@ -259,3 +259,19 @@ fn quitting_keeps_unsaved_edits_for_next_launch() {
     c.persist_state();
     assert_eq!(app(dir2.path()).current.url, "http://scratch");
 }
+
+#[test]
+fn ui_save_picker_never_overwrites_corrupt_file() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join("collections")).unwrap();
+    std::fs::write(dir.path().join("collections/Koleksi saya.json"), "{broken").unwrap();
+    let mut h = harness(app(dir.path()));
+    h.state_mut().current.name = "Ping".into();
+    h.run();
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::S);
+    h.run();
+    h.get_by_label("+ Koleksi baru").click();
+    h.run();
+    assert_eq!(std::fs::read_to_string(dir.path().join("collections/Koleksi saya.json")).unwrap(), "{broken");
+    assert_eq!(h.state().ws.collections[0].name, "Koleksi saya (2)");
+}
