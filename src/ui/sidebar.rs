@@ -293,14 +293,19 @@ fn env_window(ctx: &egui::Context, app: &mut ApirilsApp) {
         app.env_editor = false;
         return;
     };
+    let active = &app.ws.environments[idx].name;
+    if app.env_name_for.as_ref() != Some(active) {
+        app.env_name_buf = active.clone();
+        app.env_name_for = Some(active.clone());
+    }
     let mut open = true;
     let mut changed = false;
     let mut rename_to = None;
     let mut delete = false;
     egui::Window::new("Environment").open(&mut open).default_width(560.0).show(ctx, |ui| {
         ui.horizontal(|ui| {
-            ui.label("Nama:");
-            ui.text_edit_singleline(&mut app.env_name_buf);
+            let l = ui.label("Nama:").id;
+            ui.text_edit_singleline(&mut app.env_name_buf).labelled_by(l);
             let name = app.env_name_buf.trim();
             if ui.add_enabled(!name.is_empty() && name != app.ws.environments[idx].name, egui::Button::new("Ganti nama")).clicked() {
                 rename_to = Some(name.to_string());

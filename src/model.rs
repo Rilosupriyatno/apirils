@@ -148,6 +148,8 @@ pub struct AppState {
     /// Unsaved editor contents at exit, restored on next launch.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub draft: Option<Request>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeout_secs: Option<u64>,
 }
 
 /// Index path into a collection tree, e.g. `[1, 0]` = first child of the second top-level item.

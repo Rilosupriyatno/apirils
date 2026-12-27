@@ -271,3 +271,98 @@ fn ui_save_picker_never_overwrites_corrupt_file() {
     assert_eq!(std::fs::read_to_string(dir.path().join("collections/Koleksi saya.json")).unwrap(), "{broken");
     assert_eq!(h.state().ws.collections[0].name, "Koleksi saya (2)");
 }
+
+#[test]
+fn ui_invalid_json_message_stays_visible() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut a = app(dir.path());
+    a.current.body = Body::Json("{bad".into());
+    a.request_tab = request::Tab::Body;
+    let mut h = harness(a);
+    h.run();
+    h.get_by_label("Rapikan").click();
+    h.run();
+    h.run();
+    assert!(h.query_by_label_contains("JSON tidak valid").is_some());
+}
+
+#[test]
+fn ui_opening_history_entry_is_not_dirty() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut a = app(dir.path());
+    a.ws.history.push(HistoryEntry {
+        at_unix: 1,
+        request: Request { name: "Old".into(), url: "http://x".into(), ..Request::default() },
+        status: Some(200),
+        elapsed_ms: 1,
+    });
+    a.sidebar_tab = sidebar::Tab::History;
+    let mut h = harness(a);
+    h.run();
+    h.get_by_label_contains("http://x").click();
+    h.run();
+    assert_eq!(h.state().current.url, "http://x");
+    assert!(!h.state().is_dirty());
+    h.get_by_label_contains("http://x").click();
+    h.run();
+    assert!(h.state().pending_open.is_none(), "no unsaved prompt for an untouched history entry");
+}
+
+#[test]
+fn ui_save_from_unsaved_prompt_then_opens_target() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut a = app_with_two(dir.path());
+    a.request_open(Request { name: "Scratch".into(), url: "http://s".into(), ..Request::default() });
+    a.current.url = "http://edited".into();
+    let mut h = harness(a);
+    h.run();
+    h.get_by_label_contains("Two").click();
+    h.run();
+    h.get_by_label("Simpan").click();
+    h.run();
+    h.get_by_role_and_label(egui::accesskit::Role::Button, "Demo").click();
+    h.run();
+    assert_eq!(h.state().current.name, "Two", "the request the user clicked opens after saving");
+}
+
+#[test]
+fn failed_write_keeps_unsaved_marker() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut a = app_with_two(dir.path());
+    a.current.url = "http://edited".into();
+    std::fs::remove_dir_all(dir.path().join("collections")).unwrap();
+    std::fs::write(dir.path().join("collections"), "not a dir").unwrap();
+    a.save_current();
+    assert!(a.is_dirty(), "disk write failed, so the edit is still unsaved");
+    assert!(a.status_msg.is_some());
+}
+
+#[test]
+fn ui_env_editor_follows_active_env() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut a = app(dir.path());
+    for n in ["A", "B"] {
+        let e = Environment { name: n.into(), vars: vec![] };
+        store::save_environment(dir.path(), &e).unwrap();
+        a.ws.environments.push(e);
+    }
+    a.ws.state.active_env = Some("A".into());
+    a.env_editor = true;
+    a.env_name_buf = "A".into();
+    let mut h = harness(a);
+    h.run();
+    h.state_mut().ws.state.active_env = Some("B".into());
+    h.run();
+    assert_eq!(h.state().env_name_buf, "B");
+}
+
+#[test]
+fn ui_timeout_is_adjustable_and_persisted() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app(dir.path()));
+    h.run();
+    assert!(h.query_by_label("Timeout (detik)").is_some());
+    h.state_mut().timeout_secs = 120;
+    h.state_mut().persist_state();
+    assert_eq!(app(dir.path()).timeout_secs, 120);
+}

@@ -101,7 +101,12 @@ pub fn build(
     let headers: Vec<_> = enabled(&req.headers, vars).collect();
     let has_content_type = headers.iter().any(|(k, _)| k.eq_ignore_ascii_case("content-type"));
     let mut b = client.request(method, url);
+    // A set Auth tab wins over a hand-written Authorization header (never send both).
+    let skip_auth_header = req.auth != Auth::None;
     for (k, v) in &headers {
+        if skip_auth_header && k.eq_ignore_ascii_case("authorization") {
+            continue;
+        }
         b = b.header(k.as_str(), v.as_str());
     }
     b = match &req.auth {
@@ -185,6 +190,18 @@ mod tests {
 
     fn header<'a>(r: &'a reqwest::blocking::Request, name: &str) -> Vec<&'a str> {
         r.headers().get_all(name).iter().map(|v| v.to_str().unwrap()).collect()
+    }
+
+    #[test]
+    fn auth_tab_replaces_manual_authorization_header() {
+        let mut r = req("http://h/");
+        r.headers.push(KeyValue::new("Authorization", "Bearer manual"));
+        r.auth = Auth::Bearer("tab".into());
+        let b = build(&client(Duration::from_secs(1)), &r, &no_vars()).unwrap();
+        assert_eq!(header(&b, "authorization"), vec!["Bearer tab"]);
+        r.auth = Auth::None;
+        let b = build(&client(Duration::from_secs(1)), &r, &no_vars()).unwrap();
+        assert_eq!(header(&b, "authorization"), vec!["Bearer manual"]);
     }
 
     #[test]

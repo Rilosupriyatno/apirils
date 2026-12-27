@@ -156,9 +156,15 @@ fn scalar(v: &Value) -> RichText {
 
 fn json_tree(ui: &mut egui::Ui, key: Option<&str>, v: &Value, path: &str, depth: usize) {
     let prefix = key.map(|k| format!("{k}: ")).unwrap_or_default();
+    let total = match v {
+        Value::Object(m) => m.len(),
+        Value::Array(a) => a.len(),
+        _ => 0,
+    };
+    // Only the shown children are collected; a 1M-item array must not cost 1M allocations per frame.
     let (children, open, close): (Vec<(String, &Value)>, &str, &str) = match v {
-        Value::Object(m) => (m.iter().map(|(k, v)| (format!("\"{k}\""), v)).collect(), "{", "}"),
-        Value::Array(a) => (a.iter().enumerate().map(|(i, v)| (i.to_string(), v)).collect(), "[", "]"),
+        Value::Object(m) => (m.iter().take(MAX_CHILDREN).map(|(k, v)| (format!("\"{k}\""), v)).collect(), "{", "}"),
+        Value::Array(a) => (a.iter().take(MAX_CHILDREN).enumerate().map(|(i, v)| (i.to_string(), v)).collect(), "[", "]"),
         _ => {
             ui.horizontal(|ui| {
                 ui.monospace(&prefix);
@@ -167,16 +173,16 @@ fn json_tree(ui: &mut egui::Ui, key: Option<&str>, v: &Value, path: &str, depth:
             return;
         }
     };
-    let title = format!("{prefix}{open}{}{close}", if children.is_empty() { String::new() } else { format!(" {} ", children.len()) });
+    let title = format!("{prefix}{open}{}{close}", if total == 0 { String::new() } else { format!(" {total} ") });
     egui::CollapsingHeader::new(RichText::new(title).monospace())
         .id_salt(path)
         .default_open(depth == 0)
         .show(ui, |ui| {
-            for (k, child) in children.iter().take(MAX_CHILDREN) {
+            for (k, child) in &children {
                 json_tree(ui, Some(k), child, &format!("{path}/{k}"), depth + 1);
             }
-            if children.len() > MAX_CHILDREN {
-                ui.weak(format!("… {} lagi (lihat Raw)", children.len() - MAX_CHILDREN));
+            if total > MAX_CHILDREN {
+                ui.weak(format!("… {} lagi (lihat Raw)", total - MAX_CHILDREN));
             }
         });
 }
@@ -199,6 +205,18 @@ mod tests {
         let pretty = ResponseView::new(resp).pretty.unwrap();
         let compact: String = pretty.split_whitespace().collect();
         assert_eq!(compact, TRICKY);
+    }
+
+    #[test]
+    fn huge_array_draws_fast() {
+        let v = Value::Array((0..1_000_000).map(Value::from).collect());
+        let mut h = egui_kittest::Harness::builder().build_ui(|ui| {
+            json_tree(ui, None, &v, "r", 0);
+        });
+        h.step(); // warm-up: font atlas
+        let t = std::time::Instant::now();
+        h.step();
+        assert!(t.elapsed() < std::time::Duration::from_millis(200), "{:?}", t.elapsed());
     }
 
     #[test]

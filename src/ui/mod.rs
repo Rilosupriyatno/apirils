@@ -37,6 +37,12 @@ pub struct ApirilsApp {
     save_picker: bool,
     /// A request waiting to be opened while the user decides about unsaved edits.
     pending_open: Option<Request>,
+    /// Request to open once the save picker places the current one ("Simpan" in the unsaved prompt).
+    open_after_save: Option<Request>,
+    /// The editor's request as it was when opened; an unsaved request is dirty only if it differs.
+    opened: Request,
+    /// Environment whose name `env_name_buf` holds.
+    pub env_name_for: Option<String>,
     ticket: u64,
     in_flight: Option<Request>,
     tx: mpsc::Sender<SendResult>,
@@ -105,6 +111,9 @@ impl ApirilsApp {
             confirm: None,
             save_picker: false,
             pending_open: None,
+            open_after_save: None,
+            opened: Request::default(),
+            env_name_for: None,
             ticket: 0,
             in_flight: None,
             tx,
@@ -120,6 +129,13 @@ impl ApirilsApp {
                 }
                 None => app.ws.state.open_request = None,
             }
+        }
+        if let Some(t) = app.ws.state.timeout_secs {
+            app.timeout_secs = t;
+        }
+        app.opened = Request { id: app.current.id.clone(), ..Request::default() };
+        if let Some(Node::Request(r)) = app.location().and_then(|(ci, p)| app.ws.collections[ci].node(&p).cloned()) {
+            app.opened = r;
         }
         // An unsaved draft wins over the saved copy of the same request (or stands alone if never saved).
         if let Some(draft) = app.ws.state.draft.take()
@@ -158,7 +174,7 @@ impl ApirilsApp {
     pub fn is_dirty(&self) -> bool {
         match self.location() {
             Some((ci, path)) => !matches!(self.ws.collections[ci].node(&path), Some(Node::Request(r)) if *r == self.current),
-            None => self.current != Request { id: self.current.id.clone(), ..Request::default() },
+            None => self.current != self.opened,
         }
     }
 
@@ -176,13 +192,15 @@ impl ApirilsApp {
     pub fn persist_state(&mut self) {
         self.ws.state.open_request = self.location().map(|_| self.current.id.clone());
         self.ws.state.draft = self.is_dirty().then(|| self.current.clone());
+        self.ws.state.timeout_secs = Some(self.timeout_secs);
         let r = store::save_state(&self.ws.root, &self.ws.state);
         self.report(r, "menyimpan state");
     }
 
-    pub fn save_collection(&mut self, ci: usize) {
+    /// Writes collection `ci` to disk. Returns false (and reports) on failure.
+    pub fn save_collection(&mut self, ci: usize) -> bool {
         let r = store::save_collection(&self.ws.root, &self.ws.collections[ci]);
-        self.report(r, "menyimpan koleksi");
+        self.report(r, "menyimpan koleksi")
     }
 
     pub fn new_collection(&mut self, wanted: &str) -> usize {
@@ -206,6 +224,7 @@ impl ApirilsApp {
     }
 
     fn open_now(&mut self, req: Request) {
+        self.opened = req.clone();
         self.current = req;
         self.response = None;
         self.persist_state();
@@ -215,10 +234,14 @@ impl ApirilsApp {
     pub fn save_current(&mut self) {
         match self.location() {
             Some((ci, path)) => {
-                if let Some(node) = self.ws.collections[ci].node_mut(&path) {
-                    *node = Node::Request(self.current.clone());
+                let Some(node) = self.ws.collections[ci].node_mut(&path) else { return };
+                let before = std::mem::replace(node, Node::Request(self.current.clone()));
+                if !self.save_collection(ci) {
+                    // Keep memory equal to disk so the editor still shows the edit as unsaved.
+                    if let Some(node) = self.ws.collections[ci].node_mut(&path) {
+                        *node = before;
+                    }
                 }
-                self.save_collection(ci);
             }
             None => self.save_picker = true,
         }
@@ -226,8 +249,17 @@ impl ApirilsApp {
 
     fn save_into(&mut self, ci: usize) {
         self.ws.collections[ci].insert(&[], Node::Request(self.current.clone()));
-        self.save_collection(ci);
+        if !self.save_collection(ci) {
+            if let Some(p) = self.ws.collections[ci].find_request(&self.current.id) {
+                self.ws.collections[ci].remove(&p);
+            }
+            self.open_after_save = None;
+            return;
+        }
         self.persist_state();
+        if let Some(req) = self.open_after_save.take() {
+            self.open_now(req);
+        }
     }
 
     pub fn rename_node(&mut self, ci: usize, path: &[usize], name: String) {
@@ -331,6 +363,10 @@ impl ApirilsApp {
             if dirty {
                 ui.weak("* belum disimpan (Cmd+S)");
             }
+            ui.horizontal(|ui| {
+                let l = ui.label("Timeout (detik)").id;
+                ui.add(egui::DragValue::new(&mut self.timeout_secs).range(1..=3600)).labelled_by(l);
+            });
             action = request::show(ui, &mut self.current, &unknown, in_flight, &mut self.request_tab, &mut self.drafts);
         });
         egui::CentralPanel::default().show(ui, |ui| {
@@ -396,6 +432,9 @@ impl ApirilsApp {
             if let Some(ci) = pick {
                 self.save_into(ci);
             }
+            if cancel {
+                self.open_after_save = None;
+            }
             if pick.is_some() || cancel {
                 self.save_picker = false;
             }
@@ -420,8 +459,8 @@ impl ApirilsApp {
             });
             match choice {
                 Some(0) if self.location().is_none() => {
-                    // Unsaved request: let the picker place it; the pending open waits for the next click.
-                    self.pending_open = None;
+                    // Never-saved request: the picker places it, then the clicked request opens.
+                    self.open_after_save = self.pending_open.take();
                     self.save_picker = true;
                 }
                 Some(0) => {

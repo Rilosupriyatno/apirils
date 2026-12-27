@@ -125,6 +125,8 @@ pub struct Drafts {
     request_id: String,
     bodies: [Option<Body>; 4],
     auths: [Option<Auth>; 3],
+    /// Last "Rapikan" parse error, shown until the body is edited.
+    json_error: Option<String>,
 }
 
 fn body_kind(b: &Body) -> usize {
@@ -180,6 +182,7 @@ fn tidy_json(text: &str) -> Result<String, serde_json::Error> {
 }
 
 fn body_editor(ui: &mut egui::Ui, body: &mut Body, drafts: &mut Drafts) {
+    let body_label = ui.label("Body").id;
     let kind = body_kind(body);
     let mut new_kind = kind;
     ui.horizontal(|ui| {
@@ -198,14 +201,20 @@ fn body_editor(ui: &mut egui::Ui, body: &mut Body, drafts: &mut Drafts) {
             ui.horizontal(|ui| {
                 if ui.button("Rapikan").clicked() {
                     match tidy_json(text) {
-                        Ok(t) => *text = t,
-                        Err(e) => {
-                            ui.colored_label(Color32::from_rgb(220, 60, 60), format!("JSON tidak valid: {e}"));
+                        Ok(t) => {
+                            *text = t;
+                            drafts.json_error = None;
                         }
+                        Err(e) => drafts.json_error = Some(format!("JSON tidak valid: {e}")),
                     }
                 }
+                if let Some(e) = &drafts.json_error {
+                    ui.colored_label(Color32::from_rgb(220, 60, 60), e);
+                }
             });
-            ui.add(egui::TextEdit::multiline(text).code_editor().desired_rows(14).desired_width(f32::INFINITY));
+            if ui.add(egui::TextEdit::multiline(text).code_editor().desired_rows(14).desired_width(f32::INFINITY)).labelled_by(body_label).changed() {
+                drafts.json_error = None;
+            }
         }
         Body::Form(rows) => {
             kv_table(ui, "form", rows);
@@ -215,7 +224,7 @@ fn body_editor(ui: &mut egui::Ui, body: &mut Body, drafts: &mut Drafts) {
                 ui.label("Content-Type:");
                 ui.text_edit_singleline(content_type);
             });
-            ui.add(egui::TextEdit::multiline(text).code_editor().desired_rows(14).desired_width(f32::INFINITY));
+            ui.add(egui::TextEdit::multiline(text).code_editor().desired_rows(14).desired_width(f32::INFINITY)).labelled_by(body_label);
         }
     }
 }
