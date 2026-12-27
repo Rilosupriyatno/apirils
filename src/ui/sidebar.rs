@@ -195,6 +195,10 @@ fn apply(app: &mut ApirilsApp, action: TreeAction) {
 
 fn history(ui: &mut egui::Ui, app: &mut ApirilsApp) {
     let mut open = None;
+    let mut delete = None;
+    if !app.ws.history.is_empty() && ui.button("Hapus semua").on_hover_text("Hapus seluruh riwayat").clicked() {
+        app.confirm = Some(Confirm::ClearHistory);
+    }
     egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
         for (i, h) in app.ws.history.iter().enumerate() {
             let status = h.status.map(|s| s.to_string()).unwrap_or_else(|| "ERR".into());
@@ -202,15 +206,26 @@ fn history(ui: &mut egui::Ui, app: &mut ApirilsApp) {
             ui.horizontal(|ui| {
                 ui.colored_label(color, egui::RichText::new(status).monospace());
                 let text = format!("{} {}", h.request.method.as_str(), h.request.url);
-                if ui.selectable_label(false, egui::RichText::new(text).monospace()).clicked() {
+                let row = ui.selectable_label(false, egui::RichText::new(text).monospace());
+                if row.clicked() {
                     open = Some(i);
                 }
+                row.context_menu(|ui| {
+                    if ui.button("Hapus dari riwayat").clicked() {
+                        delete = Some(i);
+                        ui.close();
+                    }
+                });
             });
         }
         if app.ws.history.is_empty() {
             ui.weak("Belum ada riwayat.");
         }
     });
+    if let Some(i) = delete {
+        app.delete_history(Some(i));
+        return;
+    }
     if let Some(i) = open {
         // A copy with a fresh id, so saving it creates a new request instead of overwriting.
         let req = Request { id: new_id(), ..app.ws.history[i].request.clone() };

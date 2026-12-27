@@ -416,3 +416,46 @@ fn ui_body_keeps_focus_when_unknown_var_warning_appears() {
     h.run();
     assert_eq!(h.state().current.body, Body::Json("{{x}}!".into()));
 }
+
+fn app_with_history(dir: &std::path::Path) -> ApirilsApp {
+    let mut a = app(dir);
+    for p in ["/satu", "/dua"] {
+        let request = Request { url: format!("http://x{p}"), ..Request::default() };
+        store::push_history(&mut a.ws.history, HistoryEntry { at_unix: 0, request, status: Some(200), elapsed_ms: 1 });
+    }
+    store::save_history(dir, &a.ws.history).unwrap();
+    a.sidebar_tab = sidebar::Tab::History;
+    a
+}
+
+#[test]
+fn ui_history_can_be_cleared() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_with_history(dir.path()));
+    h.run();
+    h.get_by_label("Hapus semua").click();
+    h.run();
+    h.get_by_label("Batal").click();
+    h.run();
+    assert_eq!(h.state().ws.history.len(), 2, "Batal keeps history");
+    h.get_by_label("Hapus semua").click();
+    h.run();
+    h.get_by_label("Hapus").click();
+    h.run();
+    assert!(h.state().ws.history.is_empty());
+    assert!(store::load(dir.path()).history.is_empty(), "cleared history must be written to disk");
+}
+
+#[test]
+fn ui_history_entry_can_be_deleted() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_with_history(dir.path()));
+    h.run();
+    h.get_by_label_contains("/dua").click_secondary();
+    h.run();
+    h.get_by_label("Hapus dari riwayat").click();
+    h.run();
+    let left: Vec<String> = h.state().ws.history.iter().map(|e| e.request.url.clone()).collect();
+    assert_eq!(left, ["http://x/satu"]);
+    assert_eq!(store::load(dir.path()).history.len(), 1);
+}

@@ -4,7 +4,7 @@ Pengganti Postman/EchoAPI yang ringan: aplikasi desktop native (Rust + egui), ta
 
 - Ukuran program: **4,0 MB** (`target/release/apirils`, macOS arm64)
 - RAM saat idle: **±100 MB** (RSS, termasuk buffer OpenGL)
-- Tes: `cargo test` — 75 tes, termasuk 21 tes UI headless (egui_kittest)
+- Tes: `cargo test` — 77 tes, termasuk 23 tes UI headless (egui_kittest)
 
 ## Build & jalankan
 
@@ -40,6 +40,7 @@ Butuh Rust 1.95 (dipasang otomatis lewat `rust-toolchain.toml` kalau pakai rustu
 | ⌘ Enter | Kirim request |
 | ⌘ S | Simpan request ke koleksi |
 | Klik kanan di koleksi/folder/request | Request baru, folder baru, ganti nama, hapus |
+| Klik kanan di entri riwayat | Hapus dari riwayat (tombol "Hapus semua" di atas daftar) |
 
 ## Lokasi data
 

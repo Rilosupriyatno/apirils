@@ -16,6 +16,7 @@ use std::time::Duration;
 pub enum Confirm {
     DeleteNode(usize, NodePath),
     DeleteEnv(String),
+    ClearHistory,
 }
 
 pub struct ApirilsApp {
@@ -312,6 +313,19 @@ impl ApirilsApp {
         self.persist_state();
     }
 
+    /// Removes one history entry, or all of them with `None`, and writes the result to disk.
+    pub fn delete_history(&mut self, index: Option<usize>) {
+        match index {
+            Some(i) if i < self.ws.history.len() => {
+                self.ws.history.remove(i);
+            }
+            Some(_) => return,
+            None => self.ws.history.clear(),
+        }
+        let r = store::save_history(&self.ws.root, &self.ws.history);
+        self.report(r, "menyimpan riwayat");
+    }
+
     fn send(&mut self, ctx: &egui::Context) {
         self.ticket += 1;
         self.in_flight = Some(self.current.clone());
@@ -487,6 +501,7 @@ impl ApirilsApp {
                     None => String::new(),
                 },
                 Confirm::DeleteEnv(name) => format!("environment \"{name}\""),
+                Confirm::ClearHistory => format!("semua riwayat ({} request)", self.ws.history.len()),
             };
             let mut choice = None;
             egui::Modal::new(egui::Id::unique("confirm")).show(ctx, |ui| {
@@ -504,6 +519,7 @@ impl ApirilsApp {
             match (choice, self.confirm.take()) {
                 (Some(true), Some(Confirm::DeleteNode(ci, path))) => self.delete_node(ci, &path),
                 (Some(true), Some(Confirm::DeleteEnv(name))) => self.delete_env(&name),
+                (Some(true), Some(Confirm::ClearHistory)) => self.delete_history(None),
                 (Some(false), _) => {}
                 (None, c) => self.confirm = c,
                 _ => {}
