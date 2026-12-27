@@ -43,7 +43,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut ApirilsApp) {
 
 fn env_picker(ui: &mut egui::Ui, app: &mut ApirilsApp) {
     ui.horizontal(|ui| {
-        ui.label("Env:");
+        let env_label = ui.label("Env:").id;
         let before = app.ws.state.active_env.clone();
         egui::ComboBox::from_id_salt("env")
             .width(130.0)
@@ -53,11 +53,13 @@ fn env_picker(ui: &mut egui::Ui, app: &mut ApirilsApp) {
                 for e in &app.ws.environments {
                     ui.selectable_value(&mut app.ws.state.active_env, Some(e.name.clone()), &e.name);
                 }
-            });
+            })
+            .response
+            .labelled_by(env_label);
         if app.ws.state.active_env != before {
             app.persist_state();
         }
-        if app.ws.state.active_env.is_some() && ui.button("✏").on_hover_text("Edit environment").clicked() {
+        if app.ws.state.active_env.is_some() && ui.button("Edit").on_hover_text("Edit environment").clicked() {
             app.env_editor = true;
             app.env_name_buf = app.ws.state.active_env.clone().unwrap_or_default();
         }
@@ -97,7 +99,7 @@ fn collections(ui: &mut egui::Ui, app: &mut ApirilsApp) {
             });
         }
         if app.ws.collections.is_empty() {
-            ui.weak("Belum ada koleksi. Simpan request dengan ⌘S atau import dari Postman.");
+            ui.weak("Belum ada koleksi. Simpan request dengan Cmd+S atau import dari Postman.");
         }
     });
     if let Some(a) = action {
@@ -133,7 +135,7 @@ fn tree(
         path.push(i);
         match node {
             Node::Folder { name, children } => {
-                let header = egui::CollapsingHeader::new(format!("📁 {name}"))
+                let header = egui::CollapsingHeader::new(format!("{name}"))
                     .id_salt(("folder", ci, path.clone()))
                     .show(ui, |ui| tree(ui, ci, children, path, current, action));
                 header.header_response.context_menu(|ui| folder_menu(ui, ci, path.clone(), action));

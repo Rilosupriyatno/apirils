@@ -317,7 +317,7 @@ impl ApirilsApp {
         let mut action = None;
         egui::Panel::top("request").resizable(true).default_size(300.0).show(ui, |ui| {
             if dirty {
-                ui.weak("● belum disimpan (⌘S)");
+                ui.weak("* belum disimpan (Cmd+S)");
             }
             action = request::show(ui, &mut self.current, &unknown, in_flight, &mut self.request_tab);
         });
@@ -352,7 +352,7 @@ impl ApirilsApp {
         }
         egui::Panel::bottom("status").show(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
-                if ui.small_button("✕").clicked() {
+                if ui.small_button("x").clicked() {
                     self.status_msg = None;
                 }
                 if let Some(msg) = &self.status_msg {
@@ -460,8 +460,9 @@ impl ApirilsApp {
     }
 }
 
-impl eframe::App for ApirilsApp {
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+impl ApirilsApp {
+    /// Draws one frame. Separate from `eframe::App::ui` so UI tests can drive it headlessly.
+    pub fn show(&mut self, ui: &mut egui::Ui) {
         self.poll_results();
         self.status_bar(ui);
         egui::Panel::left("sidebar").resizable(true).default_size(280.0).show(ui, |ui| {
@@ -471,6 +472,12 @@ impl eframe::App for ApirilsApp {
         let ctx = ui.ctx().clone();
         sidebar::windows(&ctx, self);
         self.dialogs(&ctx);
+    }
+}
+
+impl eframe::App for ApirilsApp {
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        self.show(ui);
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
@@ -564,3 +571,7 @@ mod tests {
         assert!(app.location().is_none());
     }
 }
+
+#[cfg(test)]
+#[path = "tests.rs"]
+mod ui_tests;

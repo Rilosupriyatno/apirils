@@ -68,7 +68,7 @@ pub fn show(ui: &mut egui::Ui, resp: &Option<Result<ResponseView, String>>, in_f
     }
     let view = match resp {
         None => {
-            ui.weak("Tekan Send (⌘↵) untuk mengirim request.");
+            ui.weak("Tekan Send (Cmd+Enter) untuk mengirim request.");
             return;
         }
         Some(Err(e)) => {

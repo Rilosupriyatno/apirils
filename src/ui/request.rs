@@ -24,7 +24,7 @@ pub fn kv_table(ui: &mut egui::Ui, id: &str, rows: &mut Vec<KeyValue>) -> bool {
             changed |= ui.checkbox(&mut kv.enabled, "").changed();
             changed |= ui.add(egui::TextEdit::singleline(&mut kv.key).hint_text("key").desired_width(180.0)).changed();
             changed |= ui.add(egui::TextEdit::singleline(&mut kv.value).hint_text("value").desired_width(320.0)).changed();
-            if ui.small_button("✕").on_hover_text("Hapus baris").clicked() {
+            if ui.small_button("x").on_hover_text("Hapus baris").clicked() {
                 remove = Some(i);
             }
             ui.end_row();
@@ -60,7 +60,9 @@ pub fn show(ui: &mut egui::Ui, req: &mut Request, unknown: &[String], in_flight:
                 for m in Method::ALL {
                     ui.selectable_value(&mut req.method, m, m.as_str());
                 }
-            });
+            })
+            .response
+            .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::ComboBox, true, "Method"));
         let button_w = 80.0;
         let url = egui::TextEdit::singleline(&mut req.url)
             .hint_text("https://api.example.com/users  atau  {{base}}/users")
@@ -75,7 +77,7 @@ pub fn show(ui: &mut egui::Ui, req: &mut Request, unknown: &[String], in_flight:
             }
         } else if ui
             .add_sized([button_w, 20.0], egui::Button::new(RichText::new("Send").strong()))
-            .on_hover_text("⌘↵")
+            .on_hover_text("Cmd+Enter")
             .clicked()
         {
             action = Some(Action::Send);
