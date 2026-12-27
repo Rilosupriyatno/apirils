@@ -13,6 +13,15 @@ cargo build --release
 ./target/release/apirils
 ```
 
+### Pasang sebagai aplikasi macOS
+
+```sh
+packaging/bundle-macos.sh            # build + pasang ke /Applications/Apirils.app
+packaging/bundle-macos.sh ~/Applications   # atau folder lain
+```
+
+Setelah itu Apirils muncul di Launchpad, Spotlight, dan folder Applications. Jalankan ulang skrip ini setiap ada perubahan kode. Ikon ada di `packaging/icon.png` dan digambar ulang dengan `python3 packaging/make_icon.py` (butuh Pillow).
+
 Butuh Rust 1.95 (dipasang otomatis lewat `rust-toolchain.toml` kalau pakai rustup).
 
 ## Fitur
