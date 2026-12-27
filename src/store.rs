@@ -1,0 +1,226 @@
+use crate::model::*;
+use std::io;
+use serde::{Serialize, de::DeserializeOwned};
+use std::path::{Path, PathBuf};
+
+pub const HISTORY_LIMIT: usize = 200;
+
+pub struct Workspace {
+    pub root: PathBuf,
+    pub collections: Vec<Collection>,
+    pub environments: Vec<Environment>,
+    pub history: Vec<HistoryEntry>,
+    pub state: AppState,
+    pub warnings: Vec<String>,
+}
+
+pub fn default_root() -> PathBuf {
+    directories::ProjectDirs::from("", "", "apirils")
+        .map(|d| d.data_dir().to_path_buf())
+        .unwrap_or_else(|| PathBuf::from(".apirils"))
+}
+
+fn file_name(name: &str) -> String {
+    let clean: String = name
+        .chars()
+        .map(|c| if c.is_alphanumeric() || matches!(c, '-' | '_' | ' ') { c } else { '_' })
+        .collect();
+    let clean = clean.trim();
+    format!("{}.json", if clean.is_empty() { "_" } else { clean })
+}
+
+/// Writes `value` as pretty JSON via a temp file + rename, so a crash never leaves a half-written file.
+fn write_json<T: Serialize + ?Sized>(path: &Path, value: &T) -> io::Result<()> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let tmp = path.with_extension("json.tmp");
+    let data = serde_json::to_vec_pretty(value).map_err(io::Error::other)?;
+    std::fs::write(&tmp, data)?;
+    std::fs::rename(&tmp, path)
+}
+
+fn read_json<T: DeserializeOwned>(path: &Path) -> Result<T, String> {
+    let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+fn load_dir<T: DeserializeOwned>(dir: &Path, warnings: &mut Vec<String>) -> Vec<T> {
+    let mut paths: Vec<PathBuf> = match std::fs::read_dir(dir) {
+        Ok(rd) => rd
+            .filter_map(|e| e.ok().map(|e| e.path()))
+            .filter(|p| p.extension().is_some_and(|x| x == "json"))
+            .collect(),
+        Err(e) => {
+            warnings.push(format!("{}: {e}", dir.display()));
+            return Vec::new();
+        }
+    };
+    paths.sort();
+    paths
+        .iter()
+        .filter_map(|p| read_json(p).map_err(|e| warnings.push(format!("Dilewati, file rusak: {e}"))).ok())
+        .collect()
+}
+
+/// Loads a single optional file. A corrupt file is moved aside to `<file>.corrupt`
+/// so later saves cannot destroy it, and the default is used.
+fn load_single<T: DeserializeOwned + Default>(path: &Path, warnings: &mut Vec<String>) -> T {
+    if !path.exists() {
+        return T::default();
+    }
+    match read_json(path) {
+        Ok(v) => v,
+        Err(e) => {
+            let backup = path.with_extension("json.corrupt");
+            let moved = std::fs::rename(path, &backup).is_ok();
+            warnings.push(if moved {
+                format!("File rusak dipindah ke {}: {e}", backup.display())
+            } else {
+                format!("File rusak: {e}")
+            });
+            T::default()
+        }
+    }
+}
+
+pub fn load(root: &Path) -> Workspace {
+    let mut warnings = Vec::new();
+    for sub in ["collections", "environments"] {
+        if let Err(e) = std::fs::create_dir_all(root.join(sub)) {
+            warnings.push(format!("{}: {e}", root.join(sub).display()));
+        }
+    }
+    let collections = load_dir(&root.join("collections"), &mut warnings);
+    let environments = load_dir(&root.join("environments"), &mut warnings);
+    let history = load_single(&root.join("history.json"), &mut warnings);
+    let state = load_single(&root.join("state.json"), &mut warnings);
+    Workspace { root: root.to_path_buf(), collections, environments, history, state, warnings }
+}
+
+pub fn save_collection(root: &Path, c: &Collection) -> io::Result<()> {
+    write_json(&root.join("collections").join(file_name(&c.name)), c)
+}
+
+pub fn save_environment(root: &Path, e: &Environment) -> io::Result<()> {
+    write_json(&root.join("environments").join(file_name(&e.name)), e)
+}
+
+pub fn save_history(root: &Path, history: &[HistoryEntry]) -> io::Result<()> {
+    write_json(&root.join("history.json"), history)
+}
+
+pub fn save_state(root: &Path, state: &AppState) -> io::Result<()> {
+    write_json(&root.join("state.json"), state)
+}
+
+fn remove_if_exists(path: PathBuf) -> io::Result<()> {
+    match std::fs::remove_file(path) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
+    }
+}
+
+pub fn delete_collection(root: &Path, name: &str) -> io::Result<()> {
+    remove_if_exists(root.join("collections").join(file_name(name)))
+}
+
+pub fn delete_environment(root: &Path, name: &str) -> io::Result<()> {
+    remove_if_exists(root.join("environments").join(file_name(name)))
+}
+
+pub fn push_history(history: &mut Vec<HistoryEntry>, e: HistoryEntry) {
+    history.insert(0, e);
+    history.truncate(HISTORY_LIMIT);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn entry(n: u64) -> HistoryEntry {
+        HistoryEntry { at_unix: n, request: Request::default(), status: Some(200), elapsed_ms: 1 }
+    }
+
+    #[test]
+    fn save_then_load_roundtrip() {
+        let dir = tempfile::tempdir().unwrap();
+        let c = Collection { name: "Demo".into(), items: vec![Node::Request(Request::default())] };
+        let e = Environment { name: "dev".into(), vars: vec![KeyValue::new("base", "http://x")] };
+        let st = AppState { active_env: Some("dev".into()), open_request: None };
+        save_collection(dir.path(), &c).unwrap();
+        save_environment(dir.path(), &e).unwrap();
+        save_state(dir.path(), &st).unwrap();
+        let h = vec![entry(1)];
+        save_history(dir.path(), &h).unwrap();
+        let ws = load(dir.path());
+        assert!(ws.warnings.is_empty(), "{:?}", ws.warnings);
+        assert_eq!(ws.collections, vec![c]);
+        assert_eq!(ws.environments, vec![e]);
+        assert_eq!(ws.state, st);
+        assert_eq!(ws.history, h);
+    }
+
+    #[test]
+    fn load_creates_missing_root() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("nested/ws");
+        let ws = load(&root);
+        assert!(ws.warnings.is_empty());
+        assert!(root.join("collections").is_dir());
+        assert!(root.join("environments").is_dir());
+    }
+
+    #[test]
+    fn corrupt_file_is_skipped_not_overwritten() {
+        let dir = tempfile::tempdir().unwrap();
+        load(dir.path());
+        let bad = dir.path().join("collections/bad.json");
+        std::fs::write(&bad, "{not json").unwrap();
+        let ws = load(dir.path());
+        assert_eq!(ws.warnings.len(), 1);
+        assert!(ws.collections.is_empty());
+        assert_eq!(std::fs::read_to_string(&bad).unwrap(), "{not json");
+    }
+
+    #[test]
+    fn corrupt_history_moved_aside() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("history.json"), "[oops").unwrap();
+        let ws = load(dir.path());
+        assert_eq!(ws.warnings.len(), 1);
+        assert!(ws.history.is_empty());
+        assert_eq!(std::fs::read_to_string(dir.path().join("history.json.corrupt")).unwrap(), "[oops");
+    }
+
+    #[test]
+    fn atomic_save_leaves_no_tmp() {
+        let dir = tempfile::tempdir().unwrap();
+        save_collection(dir.path(), &Collection { name: "A".into(), items: vec![] }).unwrap();
+        let tmp: Vec<_> = std::fs::read_dir(dir.path().join("collections"))
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| e.path().extension().is_some_and(|x| x == "tmp"))
+            .collect();
+        assert!(tmp.is_empty());
+    }
+
+    #[test]
+    fn history_capped_at_200() {
+        let mut h = Vec::new();
+        for n in 0..205 {
+            push_history(&mut h, entry(n));
+        }
+        assert_eq!(h.len(), 200);
+        assert_eq!(h[0].at_unix, 204);
+    }
+
+    #[test]
+    fn name_sanitized() {
+        let dir = tempfile::tempdir().unwrap();
+        save_collection(dir.path(), &Collection { name: "a/b:c".into(), items: vec![] }).unwrap();
+        assert!(dir.path().join("collections/a_b_c.json").is_file());
+        delete_collection(dir.path(), "a/b:c").unwrap();
+        assert!(!dir.path().join("collections/a_b_c.json").exists());
+    }
+}

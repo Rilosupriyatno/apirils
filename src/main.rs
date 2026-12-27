@@ -1,6 +1,7 @@
 #![cfg_attr(not(test), allow(dead_code))]
 mod interpolate;
 mod model;
+mod store;
 
 struct Shell;
 
