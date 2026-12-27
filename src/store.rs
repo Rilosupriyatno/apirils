@@ -49,7 +49,16 @@ fn file_name(name: &str) -> String {
         .map(|c| if c.is_alphanumeric() || matches!(c, '-' | '_' | ' ') { c } else { '_' })
         .collect();
     let clean = clean.trim();
-    format!("{}.json", if clean.is_empty() { "_" } else { clean })
+    let clean = if clean.is_empty() { "_" } else { clean };
+    // Device names Windows will not create as files, whatever the extension. Applied on every
+    // OS so the data folder stays portable.
+    let upper = clean.to_ascii_uppercase();
+    let reserved = matches!(upper.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || (upper.len() == 4
+            && (upper.starts_with("COM") || upper.starts_with("LPT"))
+            && upper.as_bytes()[3].is_ascii_digit()
+            && upper.as_bytes()[3] != b'0');
+    if reserved { format!("{clean}_.json") } else { format!("{clean}.json") }
 }
 
 /// Writes `value` as pretty JSON via a temp file + rename, so a crash never leaves a half-written file.
@@ -190,6 +199,21 @@ pub fn unique_name(existing: &[&str], wanted: &str) -> String {
     (2..).map(|i| format!("{wanted} ({i})")).find(|n| !taken(n)).unwrap()
 }
 
+/// Before saving `new` over a collection/environment that was called `old` (in `kind`:
+/// "collections" or "environments"): when the two names differ only in case, renames the file.
+/// On case-insensitive disks (macOS, Windows) that is the only way to change its case; on
+/// case-sensitive ones (Linux) it keeps a second file from being left behind.
+pub fn rename_case(root: &Path, kind: &str, old: &str, new: &str) -> io::Result<()> {
+    let (from, to) = (file_name(old), file_name(new));
+    if from == to || !same_file(old, new) {
+        return Ok(());
+    }
+    match std::fs::rename(root.join(kind).join(from), root.join(kind).join(to)) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
+    }
+}
+
 pub fn delete_collection(root: &Path, name: &str) -> io::Result<()> {
     remove_if_exists(root.join("collections").join(file_name(name)))
 }
@@ -323,6 +347,31 @@ mod tests {
             .filter(|e| e.path().extension().is_some_and(|x| x == "tmp"))
             .collect();
         assert!(tmp.is_empty());
+    }
+
+    #[test]
+    fn case_only_rename_leaves_one_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut c = Collection { name: "Dev".into(), items: vec![] };
+        save_collection(dir.path(), &c).unwrap();
+        rename_case(dir.path(), "collections", "Dev", "dev").unwrap();
+        c.name = "dev".into();
+        save_collection(dir.path(), &c).unwrap();
+        let files: Vec<String> = std::fs::read_dir(dir.path().join("collections"))
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|n| n.ends_with(".json"))
+            .collect();
+        assert_eq!(files, ["dev.json"]);
+    }
+
+    #[test]
+    fn file_names_valid_on_windows() {
+        // Windows refuses these device names (with any extension) and trailing dots.
+        for (name, want) in [("CON", "CON_.json"), ("nul", "nul_.json"), ("com1", "com1_.json"), ("lpt9", "lpt9_.json"), ("a.", "a_.json")] {
+            assert_eq!(file_name(name), want, "{name}");
+        }
+        assert_eq!(file_name("Console"), "Console.json");
     }
 
     #[test]

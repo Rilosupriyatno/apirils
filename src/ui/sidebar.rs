@@ -98,7 +98,7 @@ fn collections(ui: &mut egui::Ui, app: &mut ApirilsApp) {
             });
         }
         if app.ws.collections.is_empty() {
-            ui.weak("Belum ada koleksi. Simpan request dengan Cmd+S atau import dari Postman.");
+            ui.weak(format!("Belum ada koleksi. Simpan request dengan {}+S atau import dari Postman.", super::MOD_KEY));
         }
     });
     if let Some(a) = action {
@@ -342,6 +342,9 @@ fn env_window(ctx: &egui::Context, app: &mut ApirilsApp) {
     if let Some(name) = rename_to {
         let old = app.ws.environments[idx].name.clone();
         let name = app.ws.environment_name(&name, Some(&old));
+        if !app.report(store::rename_case(&app.ws.root, "environments", &old, &name), "mengganti nama file") {
+            return;
+        }
         app.ws.environments[idx].name = name.clone();
         // Write the new file before removing the old one, so a failure never loses the variables.
         if app.report(store::save_environment(&app.ws.root, &app.ws.environments[idx]), "menyimpan environment")

@@ -68,7 +68,7 @@ pub fn show(ui: &mut egui::Ui, resp: &Option<Result<ResponseView, String>>, in_f
     }
     let view = match resp {
         None => {
-            ui.weak("Tekan Send (Cmd+Enter) untuk mengirim request.");
+            ui.weak(format!("Tekan Send ({}+Enter) untuk mengirim request.", super::MOD_KEY));
             return;
         }
         Some(Err(e)) => {
@@ -216,7 +216,8 @@ mod tests {
         h.step(); // warm-up: font atlas
         let t = std::time::Instant::now();
         h.step();
-        assert!(t.elapsed() < std::time::Duration::from_millis(200), "{:?}", t.elapsed());
+        // Without the MAX_CHILDREN cut this takes minutes; 1 s leaves room for slow CI machines.
+        assert!(t.elapsed() < std::time::Duration::from_secs(1), "{:?}", t.elapsed());
     }
 
     #[test]

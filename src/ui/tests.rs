@@ -36,9 +36,11 @@ fn app(dir: &std::path::Path) -> ApirilsApp {
 }
 
 fn harness(app: ApirilsApp) -> Harness<'static, ApirilsApp> {
-    Harness::builder()
+    let h = Harness::builder()
         .with_size([1200.0, 780.0])
-        .build_ui_state(|ui, app: &mut ApirilsApp| app.show(ui), app)
+        .build_ui_state(|ui, app: &mut ApirilsApp| app.show(ui), app);
+    super::configure(&h.ctx); // same setup as main()
+    h
 }
 
 /// Step frames until `cond` holds or 5 s pass (background HTTP threads need real time).
@@ -458,4 +460,40 @@ fn ui_history_entry_can_be_deleted() {
     let left: Vec<String> = h.state().ws.history.iter().map(|e| e.request.url.clone()).collect();
     assert_eq!(left, ["http://x/satu"]);
     assert_eq!(store::load(dir.path()).history.len(), 1);
+}
+
+#[test]
+fn ui_shortcut_hints_name_the_platform_modifier() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app(dir.path()));
+    h.run();
+    let want = format!("{}+S", super::MOD_KEY);
+    assert!(h.query_by_label_contains(&want).is_some(), "hint must say {want}");
+    if !cfg!(target_os = "macos") {
+        assert!(h.query_by_label_contains("Cmd+").is_none(), "no Mac-only key names on Windows/Linux");
+    }
+}
+
+#[test]
+fn ui_idle_with_focused_text_field_requests_no_repaint() {
+    // A blinking cursor makes egui repaint twice a second forever: about 20% CPU on a
+    // software-rendered Linux desktop for an app that is just sitting there.
+    let ctx = egui::Context::default();
+    super::configure(&ctx);
+    let mut text = String::from("http://x");
+    let id = egui::Id::unique("field");
+    let frame = |ctx: &egui::Context, text: &mut String| {
+        let mut out = ctx.run_ui(Default::default(), |ui| {
+            ui.add(egui::TextEdit::singleline(text).id(id));
+        });
+        out.textures_delta.clear();
+        out
+    };
+    frame(&ctx, &mut text);
+    ctx.memory_mut(|m| m.request_focus(id));
+    frame(&ctx, &mut text);
+    let out = frame(&ctx, &mut text);
+    let delay = out.viewport_output[&egui::ViewportId::ROOT].repaint_delay;
+    assert!(ctx.memory(|m| m.has_focus(id)), "field must be focused for this test");
+    assert_eq!(delay, std::time::Duration::MAX, "idle app asked to repaint after {delay:?}");
 }

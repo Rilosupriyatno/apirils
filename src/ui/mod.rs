@@ -13,6 +13,17 @@ use std::sync::mpsc;
 use std::time::Duration;
 
 /// Destructive actions that wait for a yes/no.
+/// Name of the shortcut modifier as users know it: egui's `Modifiers::COMMAND` is Cmd on
+/// macOS and Ctrl elsewhere.
+pub const MOD_KEY: &str = if cfg!(target_os = "macos") { "Cmd" } else { "Ctrl" };
+
+/// One-time look-and-feel setup, called with the app's egui context at startup.
+pub fn configure(ctx: &egui::Context) {
+    // A steady cursor: blinking repaints the whole window twice a second while a text
+    // field is focused, which is most of the time in an API client.
+    ctx.all_styles_mut(|style| style.visuals.text_cursor.blink = false);
+}
+
 pub enum Confirm {
     DeleteNode(usize, NodePath),
     DeleteEnv(String),
@@ -268,6 +279,11 @@ impl ApirilsApp {
             let old = self.ws.collections[ci].name.clone();
             self.ws.collections[ci].name = self.ws.collection_name(&name, Some(&old));
             let new = self.ws.collections[ci].name.clone();
+            let r = store::rename_case(&self.ws.root, "collections", &old, &new);
+            if !self.report(r, "mengganti nama file") {
+                self.ws.collections[ci].name = old;
+                return;
+            }
             // Write the new file before removing the old one, so a failure never loses the collection.
             let saved = store::save_collection(&self.ws.root, &self.ws.collections[ci]);
             if self.report(saved, "menyimpan koleksi") && !store::same_file(&old, &new) {
@@ -379,7 +395,7 @@ impl ApirilsApp {
                 let l = ui.label("Timeout (detik)").id;
                 ui.add(egui::DragValue::new(&mut self.timeout_secs).range(1..=3600)).labelled_by(l);
                 if dirty {
-                    ui.weak("* belum disimpan (Cmd+S)");
+                    ui.weak(format!("* belum disimpan ({MOD_KEY}+S)"));
                 }
             });
             action = request::show(ui, &mut self.current, &unknown, in_flight, &mut self.request_tab, &mut self.drafts);

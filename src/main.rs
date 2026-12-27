@@ -1,3 +1,6 @@
+// Release builds on Windows start without a console window behind the app.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 mod http;
 mod interpolate;
 mod model;
@@ -15,13 +18,18 @@ fn main() -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default()
             .with_title("Apirils")
+            // Matches the Linux .desktop file (StartupWMClass) so the menu entry's icon is used.
+            .with_app_id("apirils")
             .with_inner_size([1200.0, 780.0])
             // Set at runtime so the Dock shows the Apirils icon however the app is started
             // (bundle, bare binary, `cargo run`) and never eframe's egui logo or a stale cache.
             .with_icon(app_icon()),
         ..Default::default()
     };
-    eframe::run_native("Apirils", options, Box::new(|_cc| Ok(Box::new(ui::ApirilsApp::new(ws)))))
+    eframe::run_native("Apirils", options, Box::new(|cc| {
+        ui::configure(&cc.egui_ctx);
+        Ok(Box::new(ui::ApirilsApp::new(ws)))
+    }))
 }
 
 #[cfg(test)]

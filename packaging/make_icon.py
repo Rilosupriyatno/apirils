@@ -55,7 +55,10 @@ def main(out):
     d.rounded_rectangle((cx - w, ay - shaft // 2, cx + 10 * S, ay + shaft // 2), shaft // 2, fill=teal)
     d.polygon([(cx - 20 * S, ay - h // 2 - 10 * S), (cx + w + 10 * S, ay), (cx - 20 * S, ay + h // 2 + 10 * S)], fill=teal)
 
-    img.resize((1024, 1024), Image.LANCZOS).save(out)
+    final = img.resize((1024, 1024), Image.LANCZOS)
+    final.save(out)
+    # Windows icon (.exe resource) with the sizes Explorer and the taskbar use.
+    final.save(out.rsplit(".", 1)[0] + ".ico", sizes=[(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)])
 
 
 if __name__ == "__main__":

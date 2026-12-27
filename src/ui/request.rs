@@ -108,7 +108,7 @@ pub fn show(
             }
         } else if ui
             .add_sized([button_w, 20.0], egui::Button::new(RichText::new("Send").strong()))
-            .on_hover_text("Cmd+Enter")
+            .on_hover_text(format!("{}+Enter", super::MOD_KEY))
             .clicked()
         {
             action = Some(Action::Send);
