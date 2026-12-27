@@ -55,4 +55,4 @@ Dipilih egui karena paling sesuai tujuan "ringan" dan tetap berjendela.
 
 ## Diserahkan ke builder
 
-Tata letak detail, shortcut keyboard (minimal Cmd+Enter apirils, Cmd+S simpan), gaya visual.
+Tata letak detail, shortcut keyboard (minimal Cmd+Enter kirim, Cmd+S simpan), gaya visual.
