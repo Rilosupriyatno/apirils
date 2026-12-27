@@ -6,7 +6,10 @@ cd "$(dirname "$0")/.."
 
 DEST="${1:-/Applications}"
 VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
-OUT=target/bundle/Apirils.app
+# Staged in a temp dir, not target/, so Spotlight never indexes a second copy of the app.
+STAGE=$(mktemp -d)
+trap 'rm -rf "$STAGE"' EXIT
+OUT=$STAGE/Apirils.app
 
 cargo build --release
 
@@ -15,7 +18,7 @@ mkdir -p "$OUT/Contents/MacOS" "$OUT/Contents/Resources"
 cp target/release/apirils "$OUT/Contents/MacOS/apirils"
 
 # packaging/icon.png (1024px) -> AppIcon.icns with every size macOS asks for.
-ICONSET=target/bundle/AppIcon.iconset
+ICONSET=$STAGE/AppIcon.iconset
 rm -rf "$ICONSET" && mkdir -p "$ICONSET"
 for s in 16 32 128 256 512; do
     sips -z $s $s packaging/icon.png --out "$ICONSET/icon_${s}x${s}.png" >/dev/null
@@ -44,7 +47,23 @@ EOF
 # Ad-hoc signature so Gatekeeper accepts the locally built app.
 codesign --force --deep --sign - "$OUT"
 
-rm -rf "$DEST/Apirils.app"
+# A running copy keeps the old binary and icon: quit it normally (it saves its draft) and reopen after.
+APP="$DEST/Apirils.app"
+was_running=0
+if pgrep -f "$APP/Contents/MacOS/apirils" >/dev/null; then
+    was_running=1
+    osascript -e 'tell application id "dev.apirils.app" to quit' >/dev/null 2>&1 || true
+    for _ in $(seq 50); do pgrep -f "$APP/Contents/MacOS/apirils" >/dev/null || break; sleep 0.1; done
+fi
+
+rm -rf "$APP"
 cp -R "$OUT" "$DEST/"
-touch "$DEST/Apirils.app"   # nudge Finder/Launchpad to pick up the icon
-echo "Installed: $DEST/Apirils.app"
+
+# Register now instead of waiting for macOS to notice: LaunchServices (Dock/Finder icon)
+# and Spotlight (Spotlight search and the Apps/Launchpad view).
+LSREGISTER=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
+"$LSREGISTER" -f "$APP"
+mdimport "$APP" 2>/dev/null || true
+
+[ "$was_running" = 1 ] && open "$APP"
+echo "Installed: $APP"
