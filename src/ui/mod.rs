@@ -26,6 +26,7 @@ pub struct ApirilsApp {
     pub status_msg: Option<String>,
     pub timeout_secs: u64,
     request_tab: request::Tab,
+    drafts: request::Drafts,
     response_view: response::ViewState,
     sidebar_tab: sidebar::Tab,
     rename: Option<sidebar::Rename>,
@@ -95,6 +96,7 @@ impl ApirilsApp {
             status_msg,
             timeout_secs: http::DEFAULT_TIMEOUT_SECS,
             request_tab: request::Tab::default(),
+            drafts: request::Drafts::default(),
             response_view: response::ViewState::default(),
             sidebar_tab: sidebar::Tab::default(),
             rename: None,
@@ -118,6 +120,12 @@ impl ApirilsApp {
                 }
                 None => app.ws.state.open_request = None,
             }
+        }
+        // An unsaved draft wins over the saved copy of the same request (or stands alone if never saved).
+        if let Some(draft) = app.ws.state.draft.take()
+            && (app.ws.state.open_request.is_none() || app.ws.state.open_request.as_ref() == Some(&draft.id))
+        {
+            app.current = draft;
         }
         if let Some(env) = &app.ws.state.active_env
             && !app.ws.environments.iter().any(|e| &e.name == env)
@@ -167,6 +175,7 @@ impl ApirilsApp {
 
     pub fn persist_state(&mut self) {
         self.ws.state.open_request = self.location().map(|_| self.current.id.clone());
+        self.ws.state.draft = self.is_dirty().then(|| self.current.clone());
         let r = store::save_state(&self.ws.root, &self.ws.state);
         self.report(r, "menyimpan state");
     }
@@ -299,6 +308,7 @@ impl ApirilsApp {
                 continue;
             }
             let Some(sent) = self.in_flight.take() else { continue };
+            let sent_id = sent.id.clone();
             let (status, elapsed_ms) = match &result {
                 Ok(r) => (Some(r.status), r.elapsed_ms),
                 Err(_) => (None, 0),
@@ -306,20 +316,24 @@ impl ApirilsApp {
             store::push_history(&mut self.ws.history, HistoryEntry { at_unix: now_unix(), request: sent, status, elapsed_ms });
             let r = store::save_history(&self.ws.root, &self.ws.history);
             self.report(r, "menyimpan riwayat");
-            self.response = Some(result.map(ResponseView::new));
+            // The user may have opened another request meanwhile; the result belongs to `sent`.
+            if sent_id == self.current.id {
+                self.response = Some(result.map(ResponseView::new));
+            }
         }
     }
 
     fn main_area(&mut self, ui: &mut egui::Ui) {
         let unknown = request_unknown_vars(&self.current, &self.active_vars());
-        let in_flight = self.in_flight.is_some();
+        // Only the request that was sent shows as in flight; others stay usable.
+        let in_flight = self.in_flight.as_ref().is_some_and(|r| r.id == self.current.id);
         let dirty = self.is_dirty();
         let mut action = None;
         egui::Panel::top("request").resizable(true).default_size(300.0).show(ui, |ui| {
             if dirty {
                 ui.weak("* belum disimpan (Cmd+S)");
             }
-            action = request::show(ui, &mut self.current, &unknown, in_flight, &mut self.request_tab);
+            action = request::show(ui, &mut self.current, &unknown, in_flight, &mut self.request_tab, &mut self.drafts);
         });
         egui::CentralPanel::default().show(ui, |ui| {
             response::show(ui, &self.response, in_flight, &mut self.response_view);

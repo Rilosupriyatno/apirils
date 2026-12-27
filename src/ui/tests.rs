@@ -59,9 +59,9 @@ fn ui_send_shows_status_and_json() {
     h.state_mut().current.url = format!("{base}/x");
     h.run();
     h.get_by_label("Send").click();
-    h.run();
+    h.run_steps(2); // a background request repaints on arrival; don't wait for "settled"
     wait_for(&mut h, |h| h.query_by_label_contains("200").is_some());
-    h.run();
+    h.run_steps(2);
     assert!(h.query_by_label_contains("hello").is_some(), "JSON key not rendered");
     assert_eq!(h.state().ws.history.len(), 1, "send must be recorded in history");
 }
@@ -73,7 +73,7 @@ fn ui_unreachable_host_shows_error_not_panic() {
     h.state_mut().current.url = "http://127.0.0.1:1/".into();
     h.run();
     h.get_by_label("Send").click();
-    h.run();
+    h.run_steps(2); // a background request repaints on arrival; don't wait for "settled"
     wait_for(&mut h, |h| h.query_by_label_contains("Error:").is_some());
     assert!(h.query_by_label("Send").is_some());
 }
@@ -102,7 +102,7 @@ fn ui_binary_response_is_labelled() {
     h.state_mut().current.url = base;
     h.run();
     h.get_by_label("Send").click();
-    h.run();
+    h.run_steps(2); // a background request repaints on arrival; don't wait for "settled"
     wait_for(&mut h, |h| h.query_by_label_contains("Binary").is_some());
 }
 
@@ -176,11 +176,86 @@ fn ui_history_tab_reopens_request() {
     h.state_mut().current.url = format!("{base}/hist");
     h.run();
     h.get_by_label("Send").click();
-    h.run();
+    h.run_steps(2); // a background request repaints on arrival; don't wait for "settled"
     wait_for(&mut h, |h| h.state().ws.history.len() == 1 && h.query_by_label_contains("Mengirim").is_none());
     h.get_by_label_contains("Riwayat").click();
     h.run();
     h.get_by_label_contains("/hist").click();
     h.run();
     assert!(h.state().current.url.ends_with("/hist"));
+}
+
+/// App with one saved collection "Demo" holding requests One and Two; One is open.
+fn app_with_two(dir: &std::path::Path) -> ApirilsApp {
+    let mut a = app(dir);
+    let ci = a.new_collection("Demo");
+    let mut one = Request::default();
+    one.name = "One".into();
+    let mut two = Request::default();
+    two.name = "Two".into();
+    a.ws.collections[ci].items = vec![Node::Request(one.clone()), Node::Request(two)];
+    a.save_collection(ci);
+    a.request_open(one);
+    a
+}
+
+#[test]
+fn ui_rename_submits_on_enter() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut a = app_with_two(dir.path());
+    a.rename = Some(sidebar::Rename { coll: 0, path: vec![1], text: "Two".into() });
+    let mut h = harness(a);
+    h.run();
+    h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Ganti nama").type_text("!");
+    h.run();
+    h.key_press(egui::Key::Enter);
+    h.run();
+    assert!(h.state().rename.is_none(), "Enter must close the rename dialog");
+    let Node::Request(r) = &h.state().ws.collections[0].items[1] else { panic!() };
+    assert_eq!(r.name, "Two!");
+}
+
+#[test]
+fn ui_response_stays_with_the_request_that_sent_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = server(b"from-one", "text/plain", Duration::from_millis(300));
+    let mut a = app_with_two(dir.path());
+    a.ws.collections[0].items[0] = {
+        let Node::Request(mut r) = a.ws.collections[0].items[0].clone() else { panic!() };
+        r.url = base;
+        a.current = r.clone();
+        Node::Request(r)
+    };
+    let mut h = harness(a);
+    h.run();
+    h.get_by_label("Send").click();
+    h.run_steps(2);
+    h.get_by_label_contains("Two").click();
+    h.run_steps(2);
+    assert!(h.query_by_label("Send").is_some(), "request Two is not in flight");
+    wait_for(&mut h, |h| h.state().ws.history.len() == 1);
+    h.run();
+    assert_eq!(h.state().current.name, "Two");
+    assert!(h.state().response.is_none(), "One's response must not show under Two");
+    assert!(h.query_by_label_contains("from-one").is_none());
+}
+
+#[test]
+fn quitting_keeps_unsaved_edits_for_next_launch() {
+    let dir = tempfile::tempdir().unwrap();
+    // Saved request with unsaved edits.
+    let mut a = app_with_two(dir.path());
+    a.current.url = "http://edited".into();
+    a.persist_state(); // what on_exit does
+    let b = app(dir.path());
+    assert_eq!(b.current.name, "One");
+    assert_eq!(b.current.url, "http://edited");
+    assert!(b.is_dirty(), "restored draft is still unsaved");
+    // Never-saved request.
+    let mut c = app(tempfile::tempdir().unwrap().path());
+    let dir2 = tempfile::tempdir().unwrap();
+    c.ws.root = dir2.path().to_path_buf();
+    c.current.url = "http://scratch".into();
+    c.persist_state();
+    assert_eq!(app(dir2.path()).current.url, "http://scratch");
 }

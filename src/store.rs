@@ -161,7 +161,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let c = Collection { name: "Demo".into(), items: vec![Node::Request(Request::default())] };
         let e = Environment { name: "dev".into(), vars: vec![KeyValue::new("base", "http://x")] };
-        let st = AppState { active_env: Some("dev".into()), open_request: None };
+        let st = AppState { active_env: Some("dev".into()), open_request: None, draft: None };
         save_collection(dir.path(), &c).unwrap();
         save_environment(dir.path(), &e).unwrap();
         save_state(dir.path(), &st).unwrap();

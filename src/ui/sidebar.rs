@@ -262,11 +262,12 @@ fn rename_window(ctx: &egui::Context, app: &mut ApirilsApp) {
     let Some(rename) = &mut app.rename else { return };
     let mut done = None;
     egui::Modal::new(egui::Id::unique("rename")).show(ctx, |ui| {
-        ui.heading("Ganti nama");
-        let r = ui.text_edit_singleline(&mut rename.text);
+        let heading = ui.heading("Ganti nama").id;
+        let r = ui.text_edit_singleline(&mut rename.text).labelled_by(heading);
         r.request_focus();
         ui.horizontal(|ui| {
-            if ui.button("Simpan").clicked() || (r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))) {
+            // Check Enter directly: request_focus() every frame means lost_focus() never fires.
+            if ui.button("Simpan").clicked() || ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                 done = Some(true);
             }
             if ui.button("Batal").clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {

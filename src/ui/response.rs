@@ -185,6 +185,22 @@ fn json_tree(ui: &mut egui::Ui, key: Option<&str>, v: &Value, path: &str, depth:
 mod tests {
     use super::*;
 
+    const TRICKY: &str = r#"{"z":1,"a":12345678901234567890123,"p":1.10}"#;
+
+    #[test]
+    fn pretty_view_keeps_key_order_and_exact_numbers() {
+        let resp = Response {
+            status: 200,
+            reason: "OK".into(),
+            headers: vec![("content-type".into(), "application/json".into())],
+            body: TRICKY.as_bytes().to_vec(),
+            elapsed_ms: 1,
+        };
+        let pretty = ResponseView::new(resp).pretty.unwrap();
+        let compact: String = pretty.split_whitespace().collect();
+        assert_eq!(compact, TRICKY);
+    }
+
     #[test]
     fn sizes() {
         assert_eq!(fmt_size(512), "512 B");

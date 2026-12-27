@@ -47,7 +47,17 @@ fn count(rows: &[KeyValue]) -> String {
 }
 
 /// Request editor. `unknown` lists `{{vars}}` not defined in the active environment.
-pub fn show(ui: &mut egui::Ui, req: &mut Request, unknown: &[String], in_flight: bool, tab: &mut Tab) -> Option<Action> {
+pub fn show(
+    ui: &mut egui::Ui,
+    req: &mut Request,
+    unknown: &[String],
+    in_flight: bool,
+    tab: &mut Tab,
+    drafts: &mut Drafts,
+) -> Option<Action> {
+    if drafts.request_id != req.id {
+        *drafts = Drafts { request_id: req.id.clone(), ..Drafts::default() };
+    }
     let mut action = None;
     ui.horizontal(|ui| {
         ui.add(egui::TextEdit::singleline(&mut req.name).hint_text("Nama request").desired_width(f32::INFINITY));
@@ -62,7 +72,7 @@ pub fn show(ui: &mut egui::Ui, req: &mut Request, unknown: &[String], in_flight:
                 }
             })
             .response
-            .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::ComboBox, true, "Method"));
+            .widget_info(|| egui::WidgetInfo::labeled(egui::Role::ComboBox, true, "Method"));
         let button_w = 80.0;
         let url = egui::TextEdit::singleline(&mut req.url)
             .hint_text("https://api.example.com/users  atau  {{base}}/users")
@@ -103,19 +113,74 @@ pub fn show(ui: &mut egui::Ui, req: &mut Request, unknown: &[String], in_flight:
         Tab::Headers => {
             kv_table(ui, "headers", &mut req.headers);
         }
-        Tab::Body => body_editor(ui, &mut req.body),
-        Tab::Auth => auth_editor(ui, &mut req.auth),
+        Tab::Body => body_editor(ui, &mut req.body, drafts),
+        Tab::Auth => auth_editor(ui, &mut req.auth, drafts),
     });
     action
 }
 
-fn body_editor(ui: &mut egui::Ui, body: &mut Body) {
-    let kind = match body {
+/// Body/auth values the user switched away from in the open request, so switching back restores them.
+#[derive(Default)]
+pub struct Drafts {
+    request_id: String,
+    bodies: [Option<Body>; 4],
+    auths: [Option<Auth>; 3],
+}
+
+fn body_kind(b: &Body) -> usize {
+    match b {
         Body::None => 0,
         Body::Json(_) => 1,
         Body::Form(_) => 2,
         Body::Raw { .. } => 3,
+    }
+}
+
+fn auth_kind(a: &Auth) -> usize {
+    match a {
+        Auth::None => 0,
+        Auth::Bearer(_) => 1,
+        Auth::Basic { .. } => 2,
+    }
+}
+
+/// Switch body type, stashing the old value and restoring any earlier value of the new type.
+fn switch_body(body: &mut Body, new_kind: usize, drafts: &mut Drafts) {
+    let old = std::mem::replace(body, Body::None);
+    // Carry text across JSON <-> Raw when the target type has nothing of its own yet.
+    let text = match &old {
+        Body::Json(t) | Body::Raw { text: t, .. } => t.clone(),
+        _ => String::new(),
     };
+    let old_kind = body_kind(&old);
+    drafts.bodies[old_kind] = Some(old);
+    *body = drafts.bodies[new_kind].take().unwrap_or(match new_kind {
+        1 => Body::Json(text),
+        2 => Body::Form(Vec::new()),
+        3 => Body::Raw { content_type: "text/plain".into(), text },
+        _ => Body::None,
+    });
+}
+
+fn switch_auth(auth: &mut Auth, new_kind: usize, drafts: &mut Drafts) {
+    let old = std::mem::replace(auth, Auth::None);
+    let old_kind = auth_kind(&old);
+    drafts.auths[old_kind] = Some(old);
+    *auth = drafts.auths[new_kind].take().unwrap_or(match new_kind {
+        1 => Auth::Bearer(String::new()),
+        2 => Auth::Basic { user: String::new(), pass: String::new() },
+        _ => Auth::None,
+    });
+}
+
+/// Pretty-prints JSON without reordering keys or rounding numbers
+/// (serde_json `preserve_order` + `arbitrary_precision`).
+fn tidy_json(text: &str) -> Result<String, serde_json::Error> {
+    serde_json::to_string_pretty(&serde_json::from_str::<serde_json::Value>(text)?)
+}
+
+fn body_editor(ui: &mut egui::Ui, body: &mut Body, drafts: &mut Drafts) {
+    let kind = body_kind(body);
     let mut new_kind = kind;
     ui.horizontal(|ui| {
         for (i, label) in ["None", "JSON", "Form", "Raw"].into_iter().enumerate() {
@@ -123,17 +188,7 @@ fn body_editor(ui: &mut egui::Ui, body: &mut Body) {
         }
     });
     if new_kind != kind {
-        // Carry text across JSON <-> Raw so switching modes never loses what was typed.
-        let text = match std::mem::replace(body, Body::None) {
-            Body::Json(t) | Body::Raw { text: t, .. } => t,
-            _ => String::new(),
-        };
-        *body = match new_kind {
-            1 => Body::Json(text),
-            2 => Body::Form(Vec::new()),
-            3 => Body::Raw { content_type: "text/plain".into(), text },
-            _ => Body::None,
-        };
+        switch_body(body, new_kind, drafts);
     }
     match body {
         Body::None => {
@@ -142,8 +197,8 @@ fn body_editor(ui: &mut egui::Ui, body: &mut Body) {
         Body::Json(text) => {
             ui.horizontal(|ui| {
                 if ui.button("Rapikan").clicked() {
-                    match serde_json::from_str::<serde_json::Value>(text) {
-                        Ok(v) => *text = serde_json::to_string_pretty(&v).unwrap_or_else(|_| text.clone()),
+                    match tidy_json(text) {
+                        Ok(t) => *text = t,
                         Err(e) => {
                             ui.colored_label(Color32::from_rgb(220, 60, 60), format!("JSON tidak valid: {e}"));
                         }
@@ -165,12 +220,8 @@ fn body_editor(ui: &mut egui::Ui, body: &mut Body) {
     }
 }
 
-fn auth_editor(ui: &mut egui::Ui, auth: &mut Auth) {
-    let kind = match auth {
-        Auth::None => 0,
-        Auth::Bearer(_) => 1,
-        Auth::Basic { .. } => 2,
-    };
+fn auth_editor(ui: &mut egui::Ui, auth: &mut Auth, drafts: &mut Drafts) {
+    let kind = auth_kind(auth);
     let mut new_kind = kind;
     ui.horizontal(|ui| {
         for (i, label) in ["None", "Bearer token", "Basic auth"].into_iter().enumerate() {
@@ -178,11 +229,7 @@ fn auth_editor(ui: &mut egui::Ui, auth: &mut Auth) {
         }
     });
     if new_kind != kind {
-        *auth = match new_kind {
-            1 => Auth::Bearer(String::new()),
-            2 => Auth::Basic { user: String::new(), pass: String::new() },
-            _ => Auth::None,
-        };
+        switch_auth(auth, new_kind, drafts);
     }
     match auth {
         Auth::None => {}
@@ -202,5 +249,51 @@ fn auth_editor(ui: &mut egui::Ui, auth: &mut Auth) {
                 ui.end_row();
             });
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tidy_json_keeps_key_order_and_exact_numbers() {
+        let tidy = tidy_json(r#"{"z":1,"a":12345678901234567890123,"p":1.10}"#).unwrap();
+        let compact: String = tidy.split_whitespace().collect();
+        assert_eq!(compact, r#"{"z":1,"a":12345678901234567890123,"p":1.10}"#);
+        assert!(tidy_json("{bad").is_err());
+    }
+
+    #[test]
+    fn body_kind_switch_round_trips_input() {
+        let mut d = Drafts::default();
+        let mut body = Body::Json("{\"a\":1}".into());
+        switch_body(&mut body, 2, &mut d); // -> Form
+        assert_eq!(body, Body::Form(Vec::new()));
+        if let Body::Form(rows) = &mut body {
+            rows.push(KeyValue { key: "k".into(), value: "v".into(), enabled: true });
+        }
+        switch_body(&mut body, 0, &mut d); // -> None
+        switch_body(&mut body, 1, &mut d); // back to JSON
+        assert_eq!(body, Body::Json("{\"a\":1}".into()));
+        switch_body(&mut body, 2, &mut d); // back to Form
+        let Body::Form(rows) = &body else { panic!() };
+        assert_eq!(rows[0].key, "k");
+        // JSON <-> Raw still carries text when Raw has no draft of its own.
+        let mut d = Drafts::default();
+        let mut body = Body::Json("x".into());
+        switch_body(&mut body, 3, &mut d);
+        assert_eq!(body, Body::Raw { content_type: "text/plain".into(), text: "x".into() });
+    }
+
+    #[test]
+    fn auth_kind_switch_round_trips_credentials() {
+        let mut d = Drafts::default();
+        let mut auth = Auth::Bearer("tok".into());
+        switch_auth(&mut auth, 2, &mut d);
+        assert_eq!(auth, Auth::Basic { user: String::new(), pass: String::new() });
+        switch_auth(&mut auth, 0, &mut d);
+        switch_auth(&mut auth, 1, &mut d);
+        assert_eq!(auth, Auth::Bearer("tok".into()));
     }
 }

@@ -77,13 +77,20 @@ fn enabled<'a>(rows: &'a [KeyValue], vars: &'a HashMap<String, String>) -> impl 
 }
 
 /// Resolves `{{vars}}` and turns a saved request into a ready-to-send reqwest request.
+/// True if `url` starts with `scheme://`. Only the part before the first `/`, `?` or `#`
+/// counts, so a URL inside the query (`?next=https://…`) is not mistaken for the scheme.
+fn has_scheme(url: &str) -> bool {
+    let head = &url[..url.find(['/', '?', '#']).unwrap_or(url.len())];
+    head.ends_with(':') && url[head.len()..].starts_with("//")
+}
+
 pub fn build(
     client: &reqwest::blocking::Client,
     req: &Request,
     vars: &HashMap<String, String>,
 ) -> Result<reqwest::blocking::Request, String> {
     let raw = interpolate(req.url.trim(), vars);
-    let with_scheme = if raw.contains("://") { raw } else { format!("http://{raw}") };
+    let with_scheme = if has_scheme(&raw) { raw } else { format!("http://{raw}") };
     let mut url = reqwest::Url::parse(&with_scheme).map_err(|e| format!("URL tidak valid: {e}"))?;
     let params: Vec<_> = enabled(&req.params, vars).collect();
     if !params.is_empty() {
@@ -184,6 +191,17 @@ mod tests {
     fn adds_http_scheme() {
         let r = build(&client(Duration::from_secs(1)), &req("localhost:9/a"), &no_vars()).unwrap();
         assert_eq!(r.url().as_str(), "http://localhost:9/a");
+    }
+
+    #[test]
+    fn adds_http_scheme_when_query_contains_a_url() {
+        let c = client(Duration::from_secs(1));
+        let r = build(&c, &req("localhost:9/x?next=https://a.b/c"), &no_vars()).unwrap();
+        assert_eq!(r.url().as_str(), "http://localhost:9/x?next=https://a.b/c");
+        let r = build(&c, &req("example.com/cb#u=http://z"), &no_vars()).unwrap();
+        assert_eq!(r.url().host_str(), Some("example.com"));
+        let r = build(&c, &req("HTTPS://example.com/a"), &no_vars()).unwrap();
+        assert_eq!(r.url().scheme(), "https");
     }
 
     #[test]

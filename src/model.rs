@@ -145,6 +145,9 @@ pub struct HistoryEntry {
 pub struct AppState {
     pub active_env: Option<String>,
     pub open_request: Option<String>,
+    /// Unsaved editor contents at exit, restored on next launch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub draft: Option<Request>,
 }
 
 /// Index path into a collection tree, e.g. `[1, 0]` = first child of the second top-level item.
