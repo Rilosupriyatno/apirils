@@ -1,56 +1,86 @@
-# Apirils
+<div align="center">
 
-Pengganti Postman/EchoAPI yang ringan: aplikasi desktop native (Rust + egui), tanpa Electron/webview.
+# apirils
 
-- Ukuran program: **4,0 MB** (`target/release/apirils`, macOS arm64)
-- RAM saat idle: **±100 MB** (RSS, termasuk buffer OpenGL)
-- Tes: `cargo test` — 77 tes, termasuk 23 tes UI headless (egui_kittest)
+<a href="https://github.com/Rilosupriyatno/apirils"><img alt="Rust" src="https://img.shields.io/badge/dibangun_dengan-Rust-informational?style=for-the-badge&logo=rust&logoColor=white"></a>
+<a href="https://github.com/Rilosupriyatno/apirils/releases"><img alt="Versi" src="https://img.shields.io/badge/versi-0.1.0-2f6feb?style=for-the-badge"></a>
+<a href="https://github.com/Rilosupriyatno/apirils/commits"><img alt="Commit terakhir" src="https://img.shields.io/github/last-commit/Rilosupriyatno/apirils?style=for-the-badge"></a>
 
-## Build & jalankan
+**[Memulai](#memulai)** · **[Penggunaan](#penggunaan)** · **[Dokumentasi](#dokumentasi)** · **[Kontribusi](#kontribusi)** · **[Lisensi](#lisensi)**
+
+</div>
+
+---
+
+> **Versi saat ini: 0.1.0.**
+
+## Teknologi
+
+- **Bahasa / platform:** Rust
+- **Pustaka utama:** `directories`, `eframe`, `reqwest`, `rfd`, `serde`, `serde_json`
+
+## Prasyarat
+
+- Rust (edition 2024) — pasang lewat [rustup](https://rustup.rs)
+- Git
+
+## Memulai
 
 ```sh
-cargo build --release
-./target/release/apirils
+git clone https://github.com/Rilosupriyatno/apirils.git
+cd apirils
 ```
 
-### Pasang sebagai aplikasi macOS
+Pasang dependensi dan build:
 
 ```sh
-packaging/bundle-macos.sh            # build + pasang ke /Applications/Apirils.app
-packaging/bundle-macos.sh ~/Applications   # atau folder lain
+cargo install --path .
 ```
 
-Setelah itu Apirils muncul di Launchpad, Spotlight, dan folder Applications. Jalankan ulang skrip ini setiap ada perubahan kode. Ikon ada di `packaging/icon.png` dan digambar ulang dengan `python3 packaging/make_icon.py` (butuh Pillow).
+## Penggunaan
 
-Butuh Rust 1.95 (dipasang otomatis lewat `rust-toolchain.toml` kalau pakai rustup).
-
-## Fitur
-
-- Request: method, URL, Params, Headers, Body (JSON / form / raw), Auth (Bearer / Basic)
-- Response: status, waktu, ukuran, JSON rapi yang bisa dilipat, headers, simpan body ke file
-- Environment dengan variabel `{{nama}}`; variabel yang belum didefinisikan ditandai
-- Koleksi (folder & request) dan riwayat 200 request terakhir
-- Import koleksi Postman v2.1 (script, formdata, GraphQL, dan auth lain dilewati dengan peringatan)
-- Timeout 30 detik, tombol Cancel; response > 5 MB ditampilkan terpotong
-
-## Shortcut
-
-| Tombol | Aksi |
-|---|---|
-| ⌘ Enter | Kirim request |
-| ⌘ S | Simpan request ke koleksi |
-| Klik kanan di koleksi/folder/request | Request baru, folder baru, ganti nama, hapus |
-| Klik kanan di entri riwayat | Hapus dari riwayat (tombol "Hapus semua" di atas daftar) |
-
-## Lokasi data
-
-`~/Library/Application Support/apirils/`
-
-```
-collections/<nama>.json
-environments/<nama>.json
-history.json
-state.json
+```sh
+apirils
 ```
 
-File JSON biasa, bisa di-backup atau dimasukkan ke git. File yang rusak dilewati dengan peringatan dan tidak ditimpa (`history.json`/`state.json` yang rusak dipindah ke `*.json.corrupt`).
+## Pengujian
+
+```sh
+cargo test
+```
+
+## Struktur Proyek
+
+- `docs/` — dokumentasi
+- `packaging/`
+- `src/` — kode sumber
+- `tests/` — pengujian
+
+## Dokumentasi
+
+- [Apirils Implementation Plan](docs/superpowers/plans/2026-12-27-apirils.md)
+- [Apirils — API client ringan (design)](docs/superpowers/specs/2026-12-27-apirils-design.md)
+
+## Kontribusi
+
+Kontribusi sangat diterima:
+
+1. Fork repo ini
+2. Buat branch fitur: `git checkout -b fitur-baru`
+3. Commit perubahan: `git commit -m "Tambah fitur baru"`
+4. Push branch: `git push origin fitur-baru`
+5. Buka pull request
+
+## Lisensi
+
+© 2026 Rilosupriyatno. Hak cipta dilindungi.
+
+<div align="center">
+
+<a href="https://star-history.com/#Rilosupriyatno/apirils&Date"><img alt="Riwayat bintang" src="https://api.star-history.com/svg?repos=Rilosupriyatno/apirils&type=Date" width="600"></a>
+
+**Kontributor**
+
+<a href="https://github.com/Rilosupriyatno/apirils/graphs/contributors"><img alt="Kontributor" src="https://contrib.rocks/image?repo=Rilosupriyatno/apirils"></a>
+
+</div>
