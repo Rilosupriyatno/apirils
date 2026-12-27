@@ -134,7 +134,7 @@ fn tree(
         path.push(i);
         match node {
             Node::Folder { name, children } => {
-                let header = egui::CollapsingHeader::new(format!("{name}"))
+                let header = egui::CollapsingHeader::new(name.to_string())
                     .id_salt(("folder", ci, path.clone()))
                     .show(ui, |ui| tree(ui, ci, children, path, current, action));
                 header.header_response.context_menu(|ui| folder_menu(ui, ci, path.clone(), action));

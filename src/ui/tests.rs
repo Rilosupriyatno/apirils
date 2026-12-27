@@ -127,10 +127,8 @@ fn ui_switching_with_unsaved_edits_asks_first() {
     let dir = tempfile::tempdir().unwrap();
     let mut a = app(dir.path());
     let ci = a.new_collection("Demo");
-    let mut one = Request::default();
-    one.name = "One".into();
-    let mut two = Request::default();
-    two.name = "Two".into();
+    let one = Request { name: "One".into(), ..Request::default() };
+    let two = Request { name: "Two".into(), ..Request::default() };
     a.ws.collections[ci].items = vec![Node::Request(one.clone()), Node::Request(two)];
     a.save_collection(ci);
     a.request_open(one);
@@ -189,10 +187,8 @@ fn ui_history_tab_reopens_request() {
 fn app_with_two(dir: &std::path::Path) -> ApirilsApp {
     let mut a = app(dir);
     let ci = a.new_collection("Demo");
-    let mut one = Request::default();
-    one.name = "One".into();
-    let mut two = Request::default();
-    two.name = "Two".into();
+    let one = Request { name: "One".into(), ..Request::default() };
+    let two = Request { name: "Two".into(), ..Request::default() };
     a.ws.collections[ci].items = vec![Node::Request(one.clone()), Node::Request(two)];
     a.save_collection(ci);
     a.request_open(one);

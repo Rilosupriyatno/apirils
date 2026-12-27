@@ -3,7 +3,8 @@
 Pengganti Postman/EchoAPI yang ringan: aplikasi desktop native (Rust + egui), tanpa Electron/webview.
 
 - Ukuran program: **3,9 MB** (`target/release/apirils`, macOS arm64)
-- RAM saat idle: **±100 MB** (RSS, termasuk buffer OpenGL)
+- RAM saat idle: **±100 MB**
+- Tes: `cargo test` — 64 tes, termasuk 12 tes UI headless (egui_kittest) (RSS, termasuk buffer OpenGL)
 
 ## Build & jalankan
 
