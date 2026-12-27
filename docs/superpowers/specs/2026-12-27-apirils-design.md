@@ -1,4 +1,4 @@
-# Kirim — API client ringan (design)
+# Apirils — API client ringan (design)
 
 Tanggal: 2026-12-27 · Status: disetujui
 
@@ -44,7 +44,7 @@ Dipilih egui karena paling sesuai tujuan "ringan" dan tetap berjendela.
 
 - Rust stable, crate: `eframe`/`egui`, `reqwest` (blocking, rustls) di thread pekerja,
   `serde`/`serde_json`, `egui_extras` bila perlu untuk syntax/tabel.
-- Workspace default: `~/Library/Application Support/kirim/` (dir data OS via `directories`).
+- Workspace default: `~/Library/Application Support/apirils/` (dir data OS via `directories`).
   Struktur: `collections/<nama>.json`, `environments/<nama>.json`, `history.json`
   (dibatasi 200 entri terakhir), `state.json` (env aktif, tab terbuka).
 - Interpolasi `{{var}}`: variabel tak dikenal dibiarkan apa adanya dan ditandai di UI.
@@ -55,4 +55,4 @@ Dipilih egui karena paling sesuai tujuan "ringan" dan tetap berjendela.
 
 ## Diserahkan ke builder
 
-Tata letak detail, shortcut keyboard (minimal Cmd+Enter kirim, Cmd+S simpan), gaya visual.
+Tata letak detail, shortcut keyboard (minimal Cmd+Enter apirils, Cmd+S simpan), gaya visual.
