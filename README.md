@@ -7,6 +7,7 @@
 API client desktop yang ringan, pengganti Postman/EchoAPI. Native Rust + egui, tanpa Electron atau webview.
 
 <a href="https://github.com/Rilosupriyatno/apirils"><img alt="Rust" src="https://img.shields.io/badge/dibangun_dengan-Rust-informational?style=for-the-badge&logo=rust&logoColor=white"></a>
+<a href="LICENSE"><img alt="Lisensi MIT" src="https://img.shields.io/badge/lisensi-MIT-green?style=for-the-badge"></a>
 <img alt="Versi" src="https://img.shields.io/badge/versi-0.1.0-2f6feb?style=for-the-badge">
 <img alt="macOS" src="https://img.shields.io/badge/macOS-11%2B-black?style=for-the-badge&logo=apple&logoColor=white">
 <a href="https://github.com/Rilosupriyatno/apirils/commits"><img alt="Commit terakhir" src="https://img.shields.io/github/last-commit/Rilosupriyatno/apirils?style=for-the-badge"></a>
@@ -124,7 +125,7 @@ Kontribusi sangat diterima:
 
 ## Lisensi
 
-© 2026 Rilosupriyatno. Hak cipta dilindungi.
+Dirilis dengan [lisensi MIT](LICENSE): bebas dipakai, diubah, dan dibagikan, asalkan pemberitahuan hak cipta dan lisensi tetap disertakan.
 
 <div align="center">
 
