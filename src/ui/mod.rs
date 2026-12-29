@@ -1,6 +1,7 @@
 mod request;
 mod response;
 mod sidebar;
+mod theme;
 
 use crate::http::{self, SendResult};
 use crate::interpolate::unknown_vars;
@@ -12,18 +13,16 @@ use std::collections::HashMap;
 use std::sync::mpsc;
 use std::time::Duration;
 
-/// Destructive actions that wait for a yes/no.
 /// Name of the shortcut modifier as users know it: egui's `Modifiers::COMMAND` is Cmd on
 /// macOS and Ctrl elsewhere.
 pub const MOD_KEY: &str = if cfg!(target_os = "macos") { "Cmd" } else { "Ctrl" };
 
 /// One-time look-and-feel setup, called with the app's egui context at startup.
 pub fn configure(ctx: &egui::Context) {
-    // A steady cursor: blinking repaints the whole window twice a second while a text
-    // field is focused, which is most of the time in an API client.
-    ctx.all_styles_mut(|style| style.visuals.text_cursor.blink = false);
+    theme::apply(ctx);
 }
 
+/// Destructive actions that wait for a yes/no.
 pub enum Confirm {
     DeleteNode(usize, NodePath),
     DeleteEnv(String),
@@ -41,6 +40,8 @@ pub struct ApirilsApp {
     drafts: request::Drafts,
     response_view: response::ViewState,
     sidebar_tab: sidebar::Tab,
+    /// Sidebar search text; filters collections and history.
+    sidebar_filter: String,
     rename: Option<sidebar::Rename>,
     env_editor: bool,
     env_name_buf: String,
@@ -61,7 +62,7 @@ pub struct ApirilsApp {
     rx: mpsc::Receiver<SendResult>,
 }
 
-fn now_unix() -> u64 {
+pub(crate) fn now_unix() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())
@@ -117,6 +118,7 @@ impl ApirilsApp {
             drafts: request::Drafts::default(),
             response_view: response::ViewState::default(),
             sidebar_tab: sidebar::Tab::default(),
+            sidebar_filter: String::new(),
             rename: None,
             env_editor: false,
             env_name_buf: String::new(),
@@ -388,19 +390,16 @@ impl ApirilsApp {
         // Only the request that was sent shows as in flight; others stay usable.
         let in_flight = self.in_flight.as_ref().is_some_and(|r| r.id == self.current.id);
         let dirty = self.is_dirty();
+        let saved = self.location().is_some();
         let mut action = None;
-        egui::Panel::top("request").resizable(true).default_size(300.0).show(ui, |ui| {
-            // The unsaved marker lives in a row that is always drawn, so it never shifts the editor.
-            ui.horizontal(|ui| {
-                let l = ui.label("Timeout (detik)").id;
-                ui.add(egui::DragValue::new(&mut self.timeout_secs).range(1..=3600)).labelled_by(l);
-                if dirty {
-                    ui.weak(format!("* belum disimpan ({MOD_KEY}+S)"));
-                }
+        egui::Panel::top("request").resizable(true).default_size(320.0).show(ui, |ui| {
+            egui::Frame::NONE.inner_margin(egui::Margin { left: 8, right: 8, top: 0, bottom: 4 }).show(ui, |ui| {
+                let header = request::Header { dirty, saved, timeout_secs: &mut self.timeout_secs };
+                action = request::show(ui, &mut self.current, &unknown, in_flight, &mut self.request_tab, &mut self.drafts, header);
             });
-            action = request::show(ui, &mut self.current, &unknown, in_flight, &mut self.request_tab, &mut self.drafts);
         });
-        egui::CentralPanel::default().show(ui, |ui| {
+        let margin = egui::Frame::central_panel(ui.style()).inner_margin(egui::Margin { left: 16, right: 16, top: 10, bottom: 8 });
+        egui::CentralPanel::default().frame(margin).show(ui, |ui| {
             response::show(ui, &self.response, in_flight, &mut self.response_view);
         });
         let modal_open = self.modal_open();
@@ -413,6 +412,7 @@ impl ApirilsApp {
         match action {
             Some(request::Action::Send) => self.send(ui.ctx()),
             Some(request::Action::Cancel) => self.cancel(),
+            Some(request::Action::Save) => self.save_current(),
             None if send_key && !in_flight && !modal_open => self.send(ui.ctx()),
             None => {}
         }
@@ -429,14 +429,22 @@ impl ApirilsApp {
         if self.status_msg.is_none() {
             return;
         }
+        let failed = self.status_msg.as_deref().is_some_and(|m| m.starts_with("Gagal") || m.contains("gagal") || m.contains("rusak"));
+        let tone = if failed { theme::Tone::Error } else { theme::Tone::Info };
         egui::Panel::bottom("status").show(ui, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                if ui.small_button("x").clicked() {
-                    self.status_msg = None;
-                }
-                if let Some(msg) = &self.status_msg {
-                    ui.label(msg);
-                }
+            theme::notice(ui, tone, |ui| {
+                ui.horizontal(|ui| {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
+                        if ui.add(egui::Button::new("×").frame(false)).on_hover_text("Tutup pesan").clicked() {
+                            self.status_msg = None;
+                        }
+                        if let Some(msg) = &self.status_msg {
+                            ui.with_layout(egui::Layout::left_to_right(egui::Align::Min).with_main_wrap(true), |ui| {
+                                ui.label(msg);
+                            });
+                        }
+                    });
+                });
             });
         });
     }
@@ -447,15 +455,28 @@ impl ApirilsApp {
             let mut new = false;
             let mut cancel = false;
             egui::Modal::new(egui::Id::unique("save_picker")).show(ctx, |ui| {
+                ui.set_width(340.0);
                 ui.heading("Simpan ke koleksi");
-                for (ci, c) in self.ws.collections.iter().enumerate() {
-                    if ui.button(&c.name).clicked() {
-                        pick = Some(ci);
+                ui.weak(format!("Pilih tempat menyimpan \"{}\".", self.current.name));
+                ui.add_space(6.0);
+                egui::ScrollArea::vertical().max_height(260.0).show(ui, |ui| {
+                    for (ci, c) in self.ws.collections.iter().enumerate() {
+                        let b = egui::Button::new(&c.name).min_size(egui::vec2(ui.available_width(), 28.0));
+                        if ui.add(b).clicked() {
+                            pick = Some(ci);
+                        }
                     }
+                });
+                if self.ws.collections.is_empty() {
+                    ui.weak("Belum ada koleksi. Buat yang pertama:");
                 }
-                ui.separator();
-                new = ui.button("+ Koleksi baru").clicked();
-                cancel = ui.button("Batal").clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape));
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    new = ui.button("+ Koleksi baru").clicked();
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        cancel = ui.button("Batal").clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape));
+                    });
+                });
             });
             if new {
                 pick = Some(self.new_collection("Koleksi saya"));
@@ -474,18 +495,22 @@ impl ApirilsApp {
         if self.pending_open.is_some() {
             let mut choice = None;
             egui::Modal::new(egui::Id::unique("unsaved")).show(ctx, |ui| {
-                ui.heading("Perubahan belum disimpan");
-                ui.label(format!("\"{}\" punya perubahan yang belum disimpan.", self.current.name));
+                ui.set_width(380.0);
+                ui.heading("Simpan perubahan?");
+                ui.label(format!("\"{}\" punya perubahan yang belum disimpan. Kalau dibuang, perubahan itu hilang.", self.current.name));
+                ui.add_space(8.0);
                 ui.horizontal(|ui| {
-                    if ui.button("Simpan").clicked() {
-                        choice = Some(0);
-                    }
                     if ui.button("Buang").clicked() {
                         choice = Some(1);
                     }
-                    if ui.button("Batal").clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
-                        choice = Some(2);
-                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.add(theme::primary_button("Simpan")).clicked() {
+                            choice = Some(0);
+                        }
+                        if ui.button("Batal").clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                            choice = Some(2);
+                        }
+                    });
                 });
             });
             match choice {
@@ -521,10 +546,12 @@ impl ApirilsApp {
             };
             let mut choice = None;
             egui::Modal::new(egui::Id::unique("confirm")).show(ctx, |ui| {
+                ui.set_width(360.0);
                 ui.heading("Hapus?");
-                ui.label(format!("Hapus {what}? Tidak bisa dibatalkan."));
-                ui.horizontal(|ui| {
-                    if ui.button("Hapus").clicked() {
+                ui.label(format!("Hapus {what}? Tindakan ini tidak bisa dibatalkan."));
+                ui.add_space(8.0);
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.add(theme::danger_button("Hapus")).clicked() {
                         choice = Some(true);
                     }
                     if ui.button("Batal").clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
@@ -549,8 +576,10 @@ impl ApirilsApp {
     pub fn show(&mut self, ui: &mut egui::Ui) {
         self.poll_results();
         self.status_bar(ui);
-        egui::Panel::left("sidebar").resizable(true).default_size(280.0).show(ui, |ui| {
-            sidebar::show(ui, self);
+        egui::Panel::left("sidebar").resizable(true).default_size(290.0).size_range(220.0..=520.0).show(ui, |ui| {
+            egui::Frame::NONE.inner_margin(egui::Margin { left: 4, right: 4, top: 6, bottom: 0 }).show(ui, |ui| {
+                sidebar::show(ui, self);
+            });
         });
         self.main_area(ui);
         let ctx = ui.ctx().clone();

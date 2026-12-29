@@ -1,3 +1,4 @@
+use super::theme;
 use crate::http::{DisplayBody, Response};
 use eframe::egui::{self, Color32, RichText};
 use serde_json::Value;
@@ -60,7 +61,8 @@ pub fn fmt_size(bytes: usize) -> String {
 
 pub fn show(ui: &mut egui::Ui, resp: &Option<Result<ResponseView, String>>, in_flight: bool, state: &mut ViewState) {
     if in_flight {
-        ui.horizontal(|ui| {
+        ui.vertical_centered(|ui| {
+            ui.add_space((ui.available_height() * 0.3).max(16.0));
             ui.spinner();
             ui.label("Mengirim…");
         });
@@ -68,42 +70,54 @@ pub fn show(ui: &mut egui::Ui, resp: &Option<Result<ResponseView, String>>, in_f
     }
     let view = match resp {
         None => {
-            ui.weak(format!("Tekan Send ({}+Enter) untuk mengirim request.", super::MOD_KEY));
+            theme::empty_state(ui, "Belum ada response", &format!("Isi URL lalu tekan Send atau {}+Enter.", super::MOD_KEY));
             return;
         }
         Some(Err(e)) => {
-            ui.colored_label(status_color(0), RichText::new(format!("Error: {e}")).strong());
+            theme::notice(ui, theme::Tone::Error, |ui| {
+                ui.label(RichText::new("Request gagal").strong());
+                ui.add(egui::Label::new(format!("Error: {e}")).selectable(true));
+                if e != "Dibatalkan" {
+                    ui.weak("Periksa URL, koneksi internet, atau naikkan timeout.");
+                }
+            });
             return;
         }
         Some(Ok(v)) => v,
     };
     let r = &view.resp;
     ui.horizontal(|ui| {
-        ui.label(RichText::new(format!("{} {}", r.status, r.reason)).strong().color(status_color(r.status)));
-        ui.separator();
+        theme::badge(ui, &format!("{} {}", r.status, r.reason), status_color(r.status));
+        ui.add_space(4.0);
+        ui.weak("Waktu");
         ui.label(format!("{} ms", r.elapsed_ms));
-        ui.separator();
+        ui.add_space(4.0);
+        ui.weak("Ukuran");
         ui.label(fmt_size(r.size()));
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if ui.button("Simpan ke file…").clicked() {
-                save_body(&r.body);
-            }
-        });
     });
-    ui.horizontal(|ui| {
-        ui.selectable_value(&mut state.tab, Tab::Body, "Body");
-        ui.selectable_value(&mut state.tab, Tab::Headers, format!("Headers ({})", r.headers.len()));
-        if state.tab == Tab::Body && view.pretty.is_some() {
-            ui.separator();
-            ui.checkbox(&mut state.raw, "Raw");
+    ui.add_space(6.0);
+    let tabs = [(Tab::Body, "Body".to_string()), (Tab::Headers, format!("Headers ({})", r.headers.len()))];
+    let tab = state.tab;
+    let raw = &mut state.raw;
+    theme::tab_bar(ui, &mut state.tab, &tabs, |ui| {
+        if ui.button("Simpan ke file…").on_hover_text("Simpan body lengkap ke file").clicked() {
+            save_body(&r.body);
+        }
+        if let Some(text) = copy_text(view, tab)
+            && ui.button("Salin").on_hover_text("Salin ke clipboard").clicked()
+        {
+            ui.ctx().copy_text(text);
+        }
+        if tab == Tab::Body && view.pretty.is_some() {
+            ui.checkbox(raw, "Raw").on_hover_text("Tampilkan JSON sebagai teks");
         }
     });
-    ui.separator();
+    ui.add_space(4.0);
     egui::ScrollArea::both().auto_shrink([false, false]).show(ui, |ui| match state.tab {
         Tab::Headers => {
-            egui::Grid::new("resp_headers").striped(true).show(ui, |ui| {
+            egui::Grid::new("resp_headers").striped(true).spacing([16.0, 6.0]).show(ui, |ui| {
                 for (k, v) in &r.headers {
-                    ui.label(RichText::new(k).strong());
+                    ui.add(egui::Label::new(RichText::new(k).strong()).selectable(true));
                     ui.add(egui::Label::new(v).selectable(true));
                     ui.end_row();
                 }
@@ -114,20 +128,39 @@ pub fn show(ui: &mut egui::Ui, resp: &Option<Result<ResponseView, String>>, in_f
                 if state.raw {
                     code(ui, view.pretty.as_deref().unwrap_or_default());
                 } else {
+                    ui.spacing_mut().item_spacing.y = 2.0;
                     json_tree(ui, None, v, "$", 0);
                 }
             }
             DisplayBody::Text { text, truncated } => {
                 if *truncated {
-                    ui.colored_label(status_color(400), "Dipotong pada 5 MB — gunakan \"Simpan ke file…\" untuk isi lengkap.");
+                    theme::notice(ui, theme::Tone::Warn, |ui| {
+                        ui.label("Dipotong pada 5 MB — gunakan \"Simpan ke file…\" untuk isi lengkap.");
+                    });
                 }
-                code(ui, text);
+                if text.is_empty() {
+                    ui.weak("Body kosong.");
+                } else {
+                    code(ui, text);
+                }
             }
             DisplayBody::Binary(n) => {
-                ui.label(format!("Binary, {n} bytes"));
+                ui.label(format!("Binary, {} ({n} bytes). Gunakan \"Simpan ke file…\" untuk membukanya.", fmt_size(*n)));
             }
         },
     });
+}
+
+/// What "Salin" copies on the current tab; `None` when there is nothing textual to copy.
+fn copy_text(view: &ResponseView, tab: Tab) -> Option<String> {
+    match tab {
+        Tab::Headers => Some(view.resp.headers.iter().map(|(k, v)| format!("{k}: {v}")).collect::<Vec<_>>().join("\n")),
+        Tab::Body => match &view.display {
+            DisplayBody::Json(_) => view.pretty.clone(),
+            DisplayBody::Text { text, .. } => Some(text.clone()),
+            DisplayBody::Binary(_) => None,
+        },
+    }
 }
 
 fn code(ui: &mut egui::Ui, text: &str) {

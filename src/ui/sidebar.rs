@@ -1,5 +1,5 @@
 use super::request::kv_table;
-use super::{ApirilsApp, Confirm};
+use super::{ApirilsApp, Confirm, theme};
 use crate::model::*;
 use crate::{postman, store};
 use eframe::egui;
@@ -28,13 +28,29 @@ pub struct Rename {
 }
 
 pub fn show(ui: &mut egui::Ui, app: &mut ApirilsApp) {
+    let new = egui::Button::new("+  Request baru").min_size(egui::vec2(ui.available_width(), 30.0));
+    if ui.add(new).on_hover_text("Buka request kosong").clicked() {
+        app.request_open(Request::default());
+    }
+    ui.add_space(8.0);
     env_picker(ui, app);
-    ui.separator();
-    ui.horizontal(|ui| {
-        ui.selectable_value(&mut app.sidebar_tab, Tab::Collections, "Koleksi");
-        ui.selectable_value(&mut app.sidebar_tab, Tab::History, format!("Riwayat ({})", app.ws.history.len()));
+    ui.add_space(10.0);
+    let tabs = [(Tab::Collections, "Koleksi".to_string()), (Tab::History, format!("Riwayat ({})", app.ws.history.len()))];
+    theme::tab_bar(ui, &mut app.sidebar_tab, &tabs, |_| {});
+    let search = egui::TextEdit::singleline(&mut app.sidebar_filter)
+        .id_salt("sidebar_filter")
+        .hint_text(match app.sidebar_tab {
+            Tab::Collections => "Cari request…",
+            Tab::History => "Cari di riwayat…",
+        })
+        .desired_width(f32::INFINITY);
+    let r = ui.add(search);
+    r.widget_info(|| {
+        let mut info = egui::WidgetInfo::text_edit(true, "", "", "");
+        info.label = Some("Cari".into());
+        info
     });
-    ui.separator();
+    ui.add_space(4.0);
     match app.sidebar_tab {
         Tab::Collections => collections(ui, app),
         Tab::History => history(ui, app),
@@ -42,11 +58,12 @@ pub fn show(ui: &mut egui::Ui, app: &mut ApirilsApp) {
 }
 
 fn env_picker(ui: &mut egui::Ui, app: &mut ApirilsApp) {
+    let env_label = ui.small("ENVIRONMENT").id;
     ui.horizontal(|ui| {
-        let env_label = ui.label("Env:").id;
         let before = app.ws.state.active_env.clone();
+        let buttons = if before.is_some() { 110.0 } else { 60.0 };
         egui::ComboBox::from_id_salt("env")
-            .width(130.0)
+            .width(ui.available_width() - buttons)
             .selected_text(before.clone().unwrap_or_else(|| "Tanpa env".into()))
             .show_ui(ui, |ui| {
                 ui.selectable_value(&mut app.ws.state.active_env, None, "Tanpa env");
@@ -59,11 +76,11 @@ fn env_picker(ui: &mut egui::Ui, app: &mut ApirilsApp) {
         if app.ws.state.active_env != before {
             app.persist_state();
         }
-        if app.ws.state.active_env.is_some() && ui.button("Edit").on_hover_text("Edit environment").clicked() {
+        if app.ws.state.active_env.is_some() && ui.button("Edit").on_hover_text("Ubah variabel environment ini").clicked() {
             app.env_editor = true;
             app.env_name_buf = app.ws.state.active_env.clone().unwrap_or_default();
         }
-        if ui.button("+").on_hover_text("Environment baru").clicked() {
+        if ui.button("+").on_hover_text("Buat environment baru").clicked() {
             let name = app.ws.environment_name("Env baru", None);
             let env = Environment { name: name.clone(), vars: vec![KeyValue::new("base", "")] };
             app.report(store::save_environment(&app.ws.root, &env), "menyimpan environment");
@@ -78,27 +95,39 @@ fn env_picker(ui: &mut egui::Ui, app: &mut ApirilsApp) {
 
 fn collections(ui: &mut egui::Ui, app: &mut ApirilsApp) {
     ui.horizontal(|ui| {
-        if ui.button("+ Koleksi").clicked() {
+        if ui.button("+ Koleksi").on_hover_text("Buat koleksi kosong").clicked() {
             app.new_collection("Koleksi baru");
         }
-        if ui.button("Import Postman…").clicked() {
+        if ui.button("Import Postman…").on_hover_text("Import file koleksi Postman v2.1 (.json)").clicked() {
             import_postman(app);
         }
     });
+    ui.add_space(2.0);
     let current = app.location();
+    let query = app.sidebar_filter.trim().to_lowercase();
     let mut action = None;
     egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+        let mut shown = 0;
         for (ci, c) in app.ws.collections.iter().enumerate() {
+            if !query.is_empty() && !c.items.iter().any(|n| matches(n, &query)) {
+                continue;
+            }
+            shown += 1;
             let header = egui::CollapsingHeader::new(egui::RichText::new(&c.name).strong())
                 .id_salt(("coll", ci, &c.name))
                 .default_open(true)
-                .show(ui, |ui| tree(ui, ci, &c.items, &mut Vec::new(), current.as_ref(), &mut action));
-            header.header_response.context_menu(|ui| {
+                .open((!query.is_empty()).then_some(true))
+                .show(ui, |ui| tree(ui, ci, &c.items, &mut Vec::new(), current.as_ref(), &query, &mut action));
+            header.header_response.on_hover_text("Klik kanan untuk menambah atau mengelola").context_menu(|ui| {
                 folder_menu(ui, ci, Vec::new(), &mut action);
             });
         }
         if app.ws.collections.is_empty() {
-            ui.weak(format!("Belum ada koleksi. Simpan request dengan {}+S atau import dari Postman.", super::MOD_KEY));
+            ui.add_space(8.0);
+            ui.weak(format!("Belum ada koleksi. Simpan request dengan {}+S, atau import dari Postman.", super::MOD_KEY));
+        } else if shown == 0 {
+            ui.add_space(8.0);
+            ui.weak("Tidak ada request yang cocok.");
         }
     });
     if let Some(a) = action {
@@ -122,27 +151,54 @@ fn folder_menu(ui: &mut egui::Ui, ci: usize, path: NodePath, action: &mut Option
     }
 }
 
+/// True if `node` is a request whose name or URL contains `query` (lowercase), or a folder holding one.
+fn matches(node: &Node, query: &str) -> bool {
+    match node {
+        Node::Folder { children, .. } => children.iter().any(|n| matches(n, query)),
+        Node::Request(r) => r.name.to_lowercase().contains(query) || r.url.to_lowercase().contains(query),
+    }
+}
+
+/// "GET    Name": the method in its color, padded so names line up.
+fn request_row(ui: &egui::Ui, method: Method, rest: &str) -> egui::text::LayoutJob {
+    let mut job = egui::text::LayoutJob::default();
+    let mono = egui::TextStyle::Monospace.resolve(ui.style());
+    let dark = ui.visuals().dark_mode;
+    let fmt = |color| egui::TextFormat { font_id: mono.clone(), color, ..Default::default() };
+    job.append(&format!("{:<7}", method.as_str()), 0.0, fmt(theme::method_color(method, dark)));
+    let body = egui::TextFormat { font_id: egui::TextStyle::Body.resolve(ui.style()), color: ui.visuals().text_color(), ..Default::default() };
+    job.append(rest, 0.0, body);
+    job
+}
+
 fn tree(
     ui: &mut egui::Ui,
     ci: usize,
     nodes: &[Node],
     path: &mut NodePath,
     current: Option<&(usize, NodePath)>,
+    query: &str,
     action: &mut Option<TreeAction>,
 ) {
     for (i, node) in nodes.iter().enumerate() {
+        if !query.is_empty() && !matches(node, query) {
+            continue;
+        }
         path.push(i);
         match node {
             Node::Folder { name, children } => {
                 let header = egui::CollapsingHeader::new(name.to_string())
                     .id_salt(("folder", ci, path.clone()))
-                    .show(ui, |ui| tree(ui, ci, children, path, current, action));
+                    .open((!query.is_empty()).then_some(true))
+                    .show(ui, |ui| tree(ui, ci, children, path, current, query, action));
                 header.header_response.context_menu(|ui| folder_menu(ui, ci, path.clone(), action));
             }
             Node::Request(r) => {
                 let selected = current.is_some_and(|(c, p)| *c == ci && p == path);
-                let label = egui::RichText::new(format!("{:<6} {}", r.method.as_str(), r.name)).monospace();
-                let resp = ui.selectable_label(selected, label);
+                let name = if r.name.is_empty() { "(tanpa nama)" } else { &r.name };
+                let label = request_row(ui, r.method, name);
+                let resp = ui.add(egui::Button::selectable(selected, label).min_size(egui::vec2(ui.available_width(), 0.0)));
+                let resp = if r.url.is_empty() { resp } else { resp.on_hover_text(&r.url) };
                 if resp.clicked() {
                     *action = Some(TreeAction::Open(ci, path.clone()));
                 }
@@ -199,14 +255,21 @@ fn history(ui: &mut egui::Ui, app: &mut ApirilsApp) {
     if !app.ws.history.is_empty() && ui.button("Hapus semua").on_hover_text("Hapus seluruh riwayat").clicked() {
         app.confirm = Some(Confirm::ClearHistory);
     }
+    let query = app.sidebar_filter.trim().to_lowercase();
+    let now = super::now_unix();
     egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+        let mut shown = 0;
         for (i, h) in app.ws.history.iter().enumerate() {
+            if !query.is_empty() && !h.request.url.to_lowercase().contains(&query) && !h.request.name.to_lowercase().contains(&query) {
+                continue;
+            }
+            shown += 1;
             let status = h.status.map(|s| s.to_string()).unwrap_or_else(|| "ERR".into());
-            let color = h.status.map(super::response::status_color).unwrap_or(egui::Color32::RED);
+            let color = h.status.map(super::response::status_color).unwrap_or(ui.visuals().error_fg_color);
             ui.horizontal(|ui| {
-                ui.colored_label(color, egui::RichText::new(status).monospace());
-                let text = format!("{} {}", h.request.method.as_str(), h.request.url);
-                let row = ui.selectable_label(false, egui::RichText::new(text).monospace());
+                ui.colored_label(color, egui::RichText::new(format!("{status:<3}")).monospace().strong());
+                let row = ui.add(egui::Button::selectable(false, request_row(ui, h.request.method, &h.request.url)).truncate());
+                let row = row.on_hover_text(format!("{} · {} ms", ago(now, h.at_unix), h.elapsed_ms));
                 if row.clicked() {
                     open = Some(i);
                 }
@@ -219,7 +282,11 @@ fn history(ui: &mut egui::Ui, app: &mut ApirilsApp) {
             });
         }
         if app.ws.history.is_empty() {
-            ui.weak("Belum ada riwayat.");
+            ui.add_space(8.0);
+            ui.weak("Belum ada riwayat. Setiap request yang dikirim muncul di sini.");
+        } else if shown == 0 {
+            ui.add_space(8.0);
+            ui.weak("Tidak ada yang cocok.");
         }
     });
     if let Some(i) = delete {
@@ -230,6 +297,17 @@ fn history(ui: &mut egui::Ui, app: &mut ApirilsApp) {
         // A copy with a fresh id, so saving it creates a new request instead of overwriting.
         let req = Request { id: new_id(), ..app.ws.history[i].request.clone() };
         app.request_open(req);
+    }
+}
+
+/// "baru saja", "5 mnt lalu", "3 jam lalu", "2 hari lalu".
+fn ago(now: u64, then: u64) -> String {
+    let s = now.saturating_sub(then);
+    match s {
+        0..60 => "baru saja".into(),
+        60..3600 => format!("{} mnt lalu", s / 60),
+        3600..86400 => format!("{} jam lalu", s / 3600),
+        _ => format!("{} hari lalu", s / 86400),
     }
 }
 
@@ -274,12 +352,14 @@ fn rename_window(ctx: &egui::Context, app: &mut ApirilsApp) {
     let Some(rename) = &mut app.rename else { return };
     let mut done = None;
     egui::Modal::new(egui::Id::unique("rename")).show(ctx, |ui| {
+        ui.set_width(340.0);
         let heading = ui.heading("Ganti nama").id;
-        let r = ui.text_edit_singleline(&mut rename.text).labelled_by(heading);
+        let r = ui.add(egui::TextEdit::singleline(&mut rename.text).desired_width(f32::INFINITY)).labelled_by(heading);
         r.request_focus();
-        ui.horizontal(|ui| {
+        ui.add_space(8.0);
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             // Check Enter directly: request_focus() every frame means lost_focus() never fires.
-            if ui.button("Simpan").clicked() || ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+            if ui.add(theme::primary_button("Simpan")).clicked() || ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                 done = Some(true);
             }
             if ui.button("Batal").clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
@@ -327,12 +407,14 @@ fn env_window(ctx: &egui::Context, app: &mut ApirilsApp) {
             }
         });
         ui.separator();
-        ui.label("Pakai di request sebagai {{nama}}.");
+        ui.weak("Pakai di request sebagai {{nama}}, misalnya {{base}}/users. Perubahan langsung tersimpan.");
+        ui.add_space(4.0);
         egui::ScrollArea::vertical().max_height(400.0).show(ui, |ui| {
-            changed = kv_table(ui, "env_vars", &mut app.ws.environments[idx].vars);
+            changed = kv_table(ui, "env_vars", &mut app.ws.environments[idx].vars, "Belum ada variabel.");
         });
         ui.separator();
-        if ui.button("Hapus environment").clicked() {
+        let danger = ui.visuals().error_fg_color;
+        if ui.add(egui::Button::new(egui::RichText::new("Hapus environment").color(danger))).clicked() {
             delete = true;
         }
     });
@@ -360,4 +442,16 @@ fn env_window(ctx: &egui::Context, app: &mut ApirilsApp) {
         app.confirm = Some(Confirm::DeleteEnv(app.ws.environments[idx].name.clone()));
     }
     app.env_editor = open;
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn ago_reads_naturally() {
+        assert_eq!(super::ago(100, 90), "baru saja");
+        assert_eq!(super::ago(1000, 400), "10 mnt lalu");
+        assert_eq!(super::ago(10_000, 0), "2 jam lalu");
+        assert_eq!(super::ago(200_000, 0), "2 hari lalu");
+        assert_eq!(super::ago(0, 50), "baru saja", "clock skew never panics");
+    }
 }

@@ -497,3 +497,60 @@ fn ui_idle_with_focused_text_field_requests_no_repaint() {
     assert!(ctx.memory(|m| m.has_focus(id)), "field must be focused for this test");
     assert_eq!(delay, std::time::Duration::MAX, "idle app asked to repaint after {delay:?}");
 }
+
+#[test]
+fn ui_new_request_button_opens_blank_request() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_with_two(dir.path()));
+    h.run();
+    let before = h.state().current.id.clone();
+    h.get_by_label_contains("Request baru").click();
+    h.run();
+    assert_ne!(h.state().current.id, before);
+    assert!(h.state().location().is_none(), "the new request is not saved anywhere yet");
+}
+
+#[test]
+fn ui_header_save_button_saves_edits() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_with_two(dir.path()));
+    h.run();
+    assert!(h.query_by_label("Tersimpan").is_some());
+    h.state_mut().current.url = "http://edited".into();
+    h.run();
+    h.get_by_label("Simpan perubahan").click();
+    h.run();
+    assert!(!h.state().is_dirty());
+    let Node::Request(r) = &store::load(dir.path()).collections[0].items[0] else { panic!() };
+    assert_eq!(r.url, "http://edited");
+}
+
+#[test]
+fn ui_sidebar_search_filters_requests_and_history() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut a = app_with_two(dir.path());
+    a.ws.collections[0].items.push(Node::Folder {
+        name: "Admin".into(),
+        children: vec![Node::Request(Request { name: "Hapus akun".into(), ..Request::default() })],
+    });
+    let mut h = harness(a);
+    h.run();
+    h.state_mut().sidebar_filter = "hapus".into();
+    h.run();
+    assert!(h.query_by_label_contains("Hapus akun").is_some(), "matches inside folders are shown, folder opened");
+    assert!(h.query_by_label_contains("Two").is_none(), "non-matching requests are hidden");
+    h.state_mut().sidebar_filter = "zzz".into();
+    h.run();
+    assert!(h.query_by_label_contains("Tidak ada request yang cocok").is_some());
+}
+
+#[test]
+fn ui_request_failure_explains_itself() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut a = app(dir.path());
+    a.response = Some(Err("connection refused".into()));
+    let mut h = harness(a);
+    h.run();
+    assert!(h.query_by_label("Request gagal").is_some());
+    assert!(h.query_by_label_contains("connection refused").is_some());
+}
