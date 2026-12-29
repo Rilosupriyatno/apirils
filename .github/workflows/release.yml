@@ -67,6 +67,9 @@ jobs:
 
   release:
     needs: build
+    # Publish whatever built: a macOS runner shortage should not hold back Windows/Linux
+    # (the macOS zip can then be added with `gh release upload`).
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
