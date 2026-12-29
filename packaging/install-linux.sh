@@ -1,27 +1,37 @@
 #!/bin/bash
-# Builds Apirils and installs it for the current user, with a menu entry and icon.
+# Installs Apirils for the current user, with a menu entry and icon.
+# From the repo it builds first; from the release archive (apirils + icon.png next to this
+# script, named install.sh there) it installs the prebuilt binary.
 # Usage: packaging/install-linux.sh            (installs under ~/.local)
 #        PREFIX=/usr/local sudo -E packaging/install-linux.sh   (system-wide)
 set -euo pipefail
-cd "$(dirname "$0")/.."
+HERE=$(cd "$(dirname "$0")" && pwd)
 
 PREFIX="${PREFIX:-$HOME/.local}"
 BIN="$PREFIX/bin/apirils"
 
-cargo build --release
+if [ -x "$HERE/apirils" ] && [ -f "$HERE/icon.png" ]; then
+    SRC_BIN="$HERE/apirils"
+    ICON="$HERE/icon.png"
+else
+    cd "$HERE/.."
+    cargo build --release
+    SRC_BIN=target/release/apirils
+    ICON=packaging/icon.png
+fi
 
 # install(1) writes a new file, so replacing the binary is safe while Apirils is open
 # (a signal would kill it before it saves its draft); the new version runs from next start.
-install -Dm755 target/release/apirils "$BIN"
+install -Dm755 "$SRC_BIN" "$BIN"
 for s in 32 64 128 256 512; do
     dir="$PREFIX/share/icons/hicolor/${s}x${s}/apps"
     mkdir -p "$dir"
     if command -v magick >/dev/null; then
-        magick packaging/icon.png -resize ${s}x${s} "$dir/apirils.png"
+        magick "$ICON" -resize ${s}x${s} "$dir/apirils.png"
     elif command -v convert >/dev/null; then
-        convert packaging/icon.png -resize ${s}x${s} "$dir/apirils.png"
+        convert "$ICON" -resize ${s}x${s} "$dir/apirils.png"
     else
-        cp packaging/icon.png "$dir/apirils.png"
+        cp "$ICON" "$dir/apirils.png"
     fi
 done
 

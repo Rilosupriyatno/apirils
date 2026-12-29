@@ -1,0 +1,83 @@
+# Push a tag like v0.2.0: tests run on all three systems, then the builds are attached
+# to a GitHub release. Asset names carry no version, so
+# https://github.com/Rilosupriyatno/apirils/releases/latest/download/<asset> always works.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-14
+          - os: windows-latest
+          # The oldest supported runner, so the binary runs on older glibc too.
+          - os: ubuntu-22.04
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential pkg-config libssl-dev libgtk-3-dev libxkbcommon-dev libwayland-dev
+
+      - name: Rust toolchain (from rust-toolchain.toml)
+        run: rustup toolchain install
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Test
+        run: cargo test
+
+      - name: Package (macOS)
+        if: runner.os == 'macOS'
+        run: packaging/bundle-macos.sh --dist
+
+      - name: Package (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          cargo build --release
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item target\release\apirils.exe dist\Apirils-windows-x86_64.exe
+
+      - name: Package (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          cargo build --release
+          d=stage/apirils-linux-x86_64
+          mkdir -p "$d" dist
+          cp target/release/apirils packaging/icon.png "$d/"
+          cp packaging/install-linux.sh "$d/install.sh"
+          tar -C stage -czf dist/apirils-linux-x86_64.tar.gz apirils-linux-x86_64
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-${{ matrix.os }}
+          path: dist/*
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Checksums
+        run: cd dist && sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --title "Apirils $GITHUB_REF_NAME" --generate-notes
