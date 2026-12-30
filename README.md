@@ -2,7 +2,7 @@
 
 <img src="packaging/icon.png" alt="Ikon Apirils" width="128">
 
-# apirils
+# Apirils
 
 API client desktop yang ringan, pengganti Postman/EchoAPI, untuk macOS, Windows, dan Linux. Native Rust + egui, tanpa Electron atau webview.
 
